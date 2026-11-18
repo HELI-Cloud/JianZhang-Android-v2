@@ -140,6 +140,12 @@ class LedgerRepository private constructor(
         return observeTransactions(start, end)
     }
 
+    fun observeRecent(month: YearMonth, limit: Int = 7): Flow<List<TxnWithCategory>> {
+        val (start, end) = Dates.monthRange(month)
+        return fromDb { it.transactionDao().observeRecentRows(start, end, limit.coerceIn(1, 100)) }
+            .map { list -> list.map { row -> row.toDomain() } }
+    }
+
     fun observeFiltered(
         start: String,
         end: String,
@@ -345,6 +351,67 @@ class LedgerRepository private constructor(
         }
     }
 
+    suspend fun importStatements(rows: List<ImportedBillRow>): StatementImportResult {
+        if (rows.isEmpty()) return StatementImportResult(imported = 0, skipped = 0, malformed = 0)
+        val db = database()
+        var imported = 0
+        var skipped = 0
+        db.withTransaction {
+            val accounts = db.accountDao().all()
+            val fallbackAccount = db.accountDao().firstActiveId() ?: db.accountDao().firstId()
+            rows.forEach { row ->
+                val preferredKind = if (row.source.equals("alipay", ignoreCase = true)) {
+                    AccountKind.ALIPAY.name
+                } else {
+                    AccountKind.WECHAT.name
+                }
+                val accountId = accounts.firstOrNull { it.kind.equals(preferredKind, ignoreCase = true) }?.id
+                    ?: accounts.firstOrNull { account ->
+                        row.accountLabel.isNotBlank() && account.name.contains(row.accountLabel, ignoreCase = true)
+                    }?.id
+                    ?: fallbackAccount
+                    ?: return@forEach
+                val categories = db.categoryDao().all()
+                val categoryId = categories.firstOrNull {
+                    it.type == row.type.name && it.name == "其他"
+                }?.id ?: categories.firstOrNull { it.type == row.type.name }?.id
+                val note = row.note.ifBlank { row.source }
+                val importKey = row.externalId.takeIf { it.isNotBlank() }?.let {
+                    "import:${row.source.lowercase()}:$it"
+                }
+                val duplicate = if (importKey != null) {
+                    db.transactionDao().findByCreatedAt(importKey)
+                } else {
+                    db.transactionDao().findImportDuplicateId(
+                        date = Dates.iso(row.date),
+                        type = row.type.name,
+                        amount = row.amountCents,
+                        note = note,
+                        merchant = row.merchant,
+                    )
+                }
+                if (duplicate != null) {
+                    skipped++
+                    return@forEach
+                }
+                db.transactionDao().insert(
+                    TransactionEntity(
+                        type = row.type.name,
+                        amountCents = row.amountCents,
+                        categoryId = categoryId,
+                        accountId = accountId,
+                        note = note,
+                        merchant = row.merchant,
+                        date = Dates.iso(row.date),
+                        createdAt = importKey ?: "import:${row.source}:${Instant.now()}",
+                    ),
+                )
+                imported++
+            }
+        }
+        return StatementImportResult(imported = imported, skipped = skipped, malformed = 0)
+    }
+
     suspend fun deleteTransactions(ids: Collection<Long>) {
         if (ids.isNotEmpty()) database().transactionDao().deleteByIds(ids.toList())
     }
@@ -397,13 +464,20 @@ class LedgerRepository private constructor(
         require(input.name.isNotBlank()) { "账户名称不能为空" }
         val db = database()
         val old = id?.let { db.accountDao().byId(it) }
+        val storedInitialCents = if (old == null) {
+            input.initialCents
+        } else {
+            // Editing an account sets its displayed current balance. Preserve all
+            // existing ledger activity by shifting only the stored baseline.
+            input.initialCents - db.accountDao().activityCents(old.id)
+        }
         val entity = AccountEntity(
             id = id ?: 0,
             name = input.name.trim(),
             kind = input.kind.name,
             icon = input.icon,
             color = input.color,
-            initialCents = input.initialCents,
+            initialCents = storedInitialCents,
             sort = old?.sort ?: ((db.accountDao().maxSort() ?: -1) + 1),
             archived = old?.archived ?: false,
             createdAt = old?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
@@ -658,6 +732,84 @@ class LedgerRepository private constructor(
 
     suspend fun countTransactions(start: String, end: String): Int =
         database().transactionDao().countRange(start, end)
+
+    suspend fun transactionCount(): Int = database().transactionDao().count()
+
+    suspend fun ensureStarterAccounts(): Map<AccountKind, Long> {
+        val db = database()
+        return db.withTransaction {
+            val existing = db.accountDao().all()
+            val specs = listOf(
+                Triple(AccountKind.WECHAT, "微信", "#07C160"),
+                Triple(AccountKind.ALIPAY, "支付宝", "#1677FF"),
+                Triple(AccountKind.BANK, "银行卡", "#E9B44C"),
+            )
+            specs.associate { (kind, name, color) ->
+                val matched = existing.firstOrNull {
+                    it.name.equals(name, ignoreCase = true) || it.kind.equals(kind.name, ignoreCase = true)
+                }
+                val id = matched?.id ?: db.accountDao().insert(
+                    AccountEntity(
+                        name = name,
+                        kind = kind.name,
+                        icon = "wallet",
+                        color = color,
+                        initialCents = 0,
+                        sort = (db.accountDao().maxSort() ?: -1) + 1,
+                        createdAt = Instant.now().toString(),
+                    ),
+                )
+                kind to id
+            }
+        }
+    }
+
+    suspend fun addSampleEntriesIfEmpty(accountId: Long? = null): Int {
+        val db = database()
+        return db.withTransaction {
+            if (db.transactionDao().count() > 0) return@withTransaction 0
+            val targetAccount = accountId
+                ?: db.accountDao().firstActiveId()
+                ?: db.accountDao().firstId()
+                ?: return@withTransaction 0
+            val expenseCategory = db.categoryDao().findId(TxnType.EXPENSE.name, "餐饮")
+                ?: db.categoryDao().findId(TxnType.EXPENSE.name, "其他")
+            val incomeCategory = db.categoryDao().findId(TxnType.INCOME.name, "工资")
+                ?: db.categoryDao().findId(TxnType.INCOME.name, "其他")
+            val today = LocalDate.now()
+            val samples = listOf(
+                TransactionEntity(
+                    type = TxnType.EXPENSE.name,
+                    amountCents = 2_800,
+                    categoryId = expenseCategory,
+                    accountId = targetAccount,
+                    note = "示例：早餐",
+                    date = Dates.iso(today),
+                    createdAt = Instant.now().toString(),
+                ),
+                TransactionEntity(
+                    type = TxnType.EXPENSE.name,
+                    amountCents = 600,
+                    categoryId = expenseCategory,
+                    accountId = targetAccount,
+                    note = "示例：地铁",
+                    date = Dates.iso(today),
+                    createdAt = Instant.now().toString(),
+                ),
+                TransactionEntity(
+                    type = TxnType.INCOME.name,
+                    amountCents = 800_000,
+                    categoryId = incomeCategory,
+                    accountId = targetAccount,
+                    note = "示例：工资",
+                    date = Dates.iso(today.minusDays(2)),
+                    createdAt = Instant.now().toString(),
+                ),
+            )
+            samples.forEach { db.transactionDao().insert(it) }
+            samples.size
+        }
+    }
 
     suspend fun seedIfEmpty() {
         val db = database()
@@ -1136,6 +1288,32 @@ class LedgerRepository private constructor(
                     tagCount++
                 }
 
+                val recurringMap = mutableMapOf<Long, Long>()
+                for (i in 0 until recurring.length()) {
+                    val obj = recurring.optJSONObject(i) ?: continue
+                    val oldId = obj.optLong("id", 0L)
+                    val entity = recurringFromJson(obj, now, catMap.keys, accountMap.keys, preserveId = false)
+                        ?: continue
+                    val candidate = entity.copy(
+                        categoryId = entity.categoryId?.let { catMap[it] },
+                        accountId = entity.accountId?.let { accountMap[it] } ?: fallbackAccount,
+                    )
+                    val existingId = db.recurringDao().findDuplicateId(
+                        type = candidate.type,
+                        amount = candidate.amountCents,
+                        note = candidate.note,
+                        frequency = candidate.frequency,
+                        interval = candidate.intervalCount,
+                        start = candidate.startDate,
+                        next = candidate.nextDate,
+                        categoryId = candidate.categoryId,
+                        accountId = candidate.accountId,
+                    )
+                    val newId = existingId ?: db.recurringDao().upsert(candidate)
+                    if (oldId > 0L) recurringMap[oldId] = newId
+                    if (existingId == null) ruleCount++ else skipped++
+                }
+
                 val txMap = mutableMapOf<Long, Long>()
                 for (i in 0 until transactions.length()) {
                     val obj = transactions.optJSONObject(i) ?: continue
@@ -1144,6 +1322,7 @@ class LedgerRepository private constructor(
                     val mapped = entity.copy(
                         categoryId = entity.categoryId?.let { catMap[it] },
                         accountId = entity.accountId?.let { accountMap[it] } ?: fallbackAccount,
+                        recurringId = entity.recurringId?.let { recurringMap[it] },
                     )
                     val existingId = db.transactionDao().findDuplicateId(
                         date = mapped.date,
@@ -1185,32 +1364,6 @@ class LedgerRepository private constructor(
                     if (existingId == null) {
                         db.transferDao().insert(mapped)
                         transferCount++
-                    } else {
-                        skipped++
-                    }
-                }
-
-                for (i in 0 until recurring.length()) {
-                    val obj = recurring.optJSONObject(i) ?: continue
-                    val entity = recurringFromJson(obj, now, catMap.keys, accountMap.keys, preserveId = false) ?: continue
-                    val candidate = entity.copy(
-                        categoryId = entity.categoryId?.let { catMap[it] },
-                        accountId = entity.accountId?.let { accountMap[it] } ?: fallbackAccount,
-                    )
-                    val existingId = db.recurringDao().findDuplicateId(
-                        type = candidate.type,
-                        amount = candidate.amountCents,
-                        note = candidate.note,
-                        frequency = candidate.frequency,
-                        interval = candidate.intervalCount,
-                        start = candidate.startDate,
-                        next = candidate.nextDate,
-                        categoryId = candidate.categoryId,
-                        accountId = candidate.accountId,
-                    )
-                    if (existingId == null) {
-                        db.recurringDao().upsert(candidate)
-                        ruleCount++
                     } else {
                         skipped++
                     }

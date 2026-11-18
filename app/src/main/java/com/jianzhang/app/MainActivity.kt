@@ -12,7 +12,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             JianZhangRoot()
         }
@@ -25,7 +25,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val target = intent?.data?.getQueryParameter("target") ?: return
-        if (target.isNotBlank()) NavigationRequests.request(target)
+        if (intent?.action == ACTION_QUICK_EXPENSE) {
+            NavigationRequests.request("quick_expense")
+            return
+        }
+        val data = intent?.data ?: return
+        if (data.scheme != "jianzhang" || !data.isHierarchical) return
+        data.getQueryParameter("target")?.takeIf { it.isNotBlank() }?.let(NavigationRequests::request)
+    }
+
+    companion object {
+        const val ACTION_QUICK_EXPENSE = "com.jianzhang.app.action.QUICK_EXPENSE"
     }
 }

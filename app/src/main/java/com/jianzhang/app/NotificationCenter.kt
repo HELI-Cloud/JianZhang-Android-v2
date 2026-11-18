@@ -150,7 +150,7 @@ object NotificationCenter {
     }
 
     private fun channel(kind: ReminderKind): String = when (kind) {
-        ReminderKind.DAILY, ReminderKind.WEEKLY -> CHANNEL_CADENCE
+        ReminderKind.DAILY, ReminderKind.WEEKLY, ReminderKind.BACKUP -> CHANNEL_CADENCE
         else -> CHANNEL_ALERTS
     }
 }

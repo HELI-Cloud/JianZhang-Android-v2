@@ -27,6 +27,8 @@ import javax.inject.Inject
 
 data class RecordUiState(
     val editing: Boolean = false,
+    val quickExpense: Boolean = false,
+    val ready: Boolean = false,
     val type: TxnType = TxnType.EXPENSE,
     val amountText: String = "",
     val categoryId: Long? = null,
@@ -42,7 +44,8 @@ data class RecordUiState(
 ) {
     val amountCents: Long get() = Money.parseToCents(amountText) ?: 0L
     val visibleCategories: List<Category> get() = categories.filter { it.type == type }
-    val canSave: Boolean get() = amountCents > 0 && !saving
+    val canSave: Boolean get() = amountCents > 0 && ready && !saving &&
+        (!quickExpense || accounts.any { !it.archived && it.id == accountId })
 }
 
 sealed interface RecordEvent {
@@ -60,6 +63,7 @@ class RecordViewModel @Inject constructor(
     private val _state = MutableStateFlow(
         RecordUiState(
             editing = editId != null,
+            quickExpense = editId == null && savedStateHandle.get<Boolean>("quickExpense") == true,
             type = runCatching { TxnType.valueOf(savedStateHandle.get<String>("type") ?: "EXPENSE") }
                 .getOrElse { TxnType.EXPENSE },
             amountText = savedStateHandle.get<Long>("amountCents")?.takeIf { it > 0 }
@@ -89,17 +93,12 @@ class RecordViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            val settings = settingsStore.snapshot()
-            if (editId == null) {
-                _state.value = _state.value.copy(
-                    type = settings.defaultType,
-                    accountId = settings.defaultAccountId,
-                )
-            }
-        }
-        if (editId != null) {
-            viewModelScope.launch {
-                val txn = repository.transaction(editId) ?: return@launch
+            if (editId != null) {
+                val txn = repository.transaction(editId)
+                if (txn == null) {
+                    _state.value = _state.value.copy(error = "这笔流水已不存在")
+                    return@launch
+                }
                 val tagIds = repository.tagIds(editId)
                 _state.value = _state.value.copy(
                     type = txn.type,
@@ -109,20 +108,28 @@ class RecordViewModel @Inject constructor(
                     date = txn.date,
                     note = txn.note,
                     selectedTagIds = tagIds.toSet(),
+                    ready = true,
                 )
-            }
-        } else {
-            viewModelScope.launch {
+            } else {
                 val settings = settingsStore.snapshot()
-                val firstCategory = repository.categories.first()
-                    .firstOrNull { it.type == _state.value.type && it.id == settings.lastCategoryId }
-                if (firstCategory != null) _state.value = _state.value.copy(categoryId = firstCategory.id)
+                val categories = repository.categories.first()
+                val accounts = repository.accounts.first()
+                val current = _state.value
+                val defaults = resolveRecordDefaults(settings, categories, accounts, current.quickExpense)
+                _state.value = current.copy(
+                    ready = true,
+                    type = defaults.type,
+                    categoryId = defaults.categoryId,
+                    accountId = defaults.accountId,
+                    categories = categories,
+                    accounts = accounts,
+                )
             }
         }
     }
 
     fun setType(type: TxnType) {
-        if (_state.value.type == type) return
+        if (!_state.value.ready || _state.value.type == type) return
         _state.value = _state.value.copy(
             type = type,
             categoryId = _state.value.categories
@@ -182,7 +189,7 @@ class RecordViewModel @Inject constructor(
             _state.value = current.copy(error = "请输入金额")
             return
         }
-        if (current.saving) return
+        if (!current.canSave) return
         _state.value = current.copy(saving = true, error = null)
         viewModelScope.launch {
             runCatching {
@@ -199,7 +206,10 @@ class RecordViewModel @Inject constructor(
                     ),
                 )
             }.onSuccess { id ->
-                if (current.categoryId != null) settingsStore.setLastCategory(current.categoryId)
+                if (editId == null) {
+                    // Preferences must not turn a committed transaction into a failed save.
+                    runCatching { settingsStore.rememberNewRecord(current.type, current.categoryId, current.accountId) }
+                }
                 _state.value = _state.value.copy(saving = false)
                 _events.emit(RecordEvent.Saved(id))
             }.onFailure { error ->

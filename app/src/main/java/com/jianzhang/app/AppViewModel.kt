@@ -6,14 +6,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jianzhang.core.data.BootstrapState
 import com.jianzhang.core.data.DatabaseBootstrap
+import com.jianzhang.core.data.LedgerRepository
 import com.jianzhang.core.data.LockSession
 import com.jianzhang.core.data.SettingsStore
+import com.jianzhang.core.model.Account
 import com.jianzhang.core.model.AppSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -26,6 +30,7 @@ class AppViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settingsStore: SettingsStore,
     private val bootstrap: DatabaseBootstrap,
+    private val repository: LedgerRepository,
     lockSession: LockSession,
 ) : ViewModel() {
     /**
@@ -58,6 +63,13 @@ class AppViewModel @Inject constructor(
         SharingStarted.Eagerly,
         BootstrapState.Loading,
     )
+    val onboardingAccounts = repository.activeAccounts.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        emptyList<Account>(),
+    )
+    val onboardingBusy = MutableStateFlow(false)
+    val onboardingError = MutableStateFlow<String?>(null)
 
     init {
         bootstrap.start()
@@ -70,6 +82,36 @@ class AppViewModel @Inject constructor(
     }
 
     fun retry() = bootstrap.retry()
+
+    fun completeOnboarding(
+        createStarterAccounts: Boolean,
+        includeSamples: Boolean,
+        selectedDefaultAccountId: Long?,
+    ) {
+        if (onboardingBusy.value) return
+        viewModelScope.launch {
+            onboardingBusy.value = true
+            onboardingError.value = null
+            runCatching {
+                val starterAccounts = if (createStarterAccounts) {
+                    repository.ensureStarterAccounts()
+                } else {
+                    emptyMap()
+                }
+                val activeAccounts = repository.activeAccounts.first()
+                val defaultAccountId = selectedDefaultAccountId
+                    ?.takeIf { selected -> activeAccounts.any { it.id == selected } }
+                    ?: starterAccounts.values.firstOrNull()
+                    ?: activeAccounts.firstOrNull()?.id
+                settingsStore.setDefaultAccount(defaultAccountId)
+                if (includeSamples) repository.addSampleEntriesIfEmpty(defaultAccountId)
+                settingsStore.setOnboardingCompleted(true)
+            }.onFailure {
+                onboardingError.value = it.message ?: "初始化设置失败，请重试"
+            }
+            onboardingBusy.value = false
+        }
+    }
 }
 
 

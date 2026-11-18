@@ -7,6 +7,7 @@ import com.jianzhang.core.data.LedgerRepository
 import com.jianzhang.core.model.Budget
 import com.jianzhang.core.model.Category
 import com.jianzhang.core.model.CategoryTotal
+import com.jianzhang.core.model.DailyTotal
 import com.jianzhang.core.model.MonthAggregate
 import com.jianzhang.core.model.MonthSummary
 import com.jianzhang.core.model.NetWorth
@@ -47,7 +48,22 @@ data class OverviewUiState(
         get() = if (Dates.daysLeftInMonth() <= 0) 0 else (budgetRemaining / (Dates.daysLeftInMonth() + 1)).coerceAtLeast(0)
 }
 
+data class SimpleOverviewState(
+    val balanceCents: Long? = null,
+    val expenseCents: Long? = null,
+)
+
 private data class OverviewCore(
+    val netWorth: NetWorth,
+    val sums: MonthSummary,
+    val budgets: List<Budget>,
+    val transactions: List<TxnWithCategory>,
+    val categories: List<Category>,
+    val categoryTotals: List<CategoryTotal>,
+    val dailyExpenses: List<DailyTotal>,
+)
+
+private data class OverviewBase(
     val netWorth: NetWorth,
     val sums: MonthSummary,
     val budgets: List<Budget>,
@@ -61,33 +77,55 @@ class OverviewViewModel @Inject constructor(
     repository: LedgerRepository,
 ) : ViewModel() {
     private val monthFlow = MutableStateFlow(YearMonth.now())
+    private val simpleMonth = MutableStateFlow(YearMonth.now())
+    val simpleState = simpleMonth.flatMapLatest { month ->
+        combine(repository.observeNetWorth(), repository.observeSums(month)) { worth, sums ->
+            SimpleOverviewState(worth.totalCents, sums.expenseCents)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SimpleOverviewState())
+
+    fun refreshSimpleMonth() { simpleMonth.value = YearMonth.now() }
 
     val state = monthFlow.flatMapLatest { month ->
         val trendStart = Dates.iso(month.minusMonths(5).atDay(1))
         val trendEnd = Dates.iso(month.plusMonths(1).atDay(1))
-        combine(
+        val base = combine(
             repository.observeNetWorth(),
             repository.observeSums(month),
             repository.observeBudgets(month),
-            repository.observeTransactions(month),
+            repository.observeRecent(month, limit = 7),
             repository.categories,
         ) { netWorth, sums, budgets, transactions, categories ->
-            OverviewCore(netWorth, sums, budgets, transactions, categories)
+            OverviewBase(netWorth, sums, budgets, transactions, categories)
+        }
+        combine(
+            base,
+            repository.observeCategoryTotals(month),
+            repository.observeDailySums(month),
+        ) { core, categoryTotals, dailyExpenses ->
+            OverviewCore(
+                core.netWorth,
+                core.sums,
+                core.budgets,
+                core.transactions,
+                core.categories,
+                categoryTotals,
+                dailyExpenses,
+            )
         }.combine(repository.observeMonthlyAggregates(trendStart, trendEnd)) { core, trendRows ->
             val netWorth = core.netWorth
             val sums = core.sums
             val budgets = core.budgets
             val transactions = core.transactions
             val categories = core.categories
+            val categoryTotals = core.categoryTotals
+            val dailyExpenses = core.dailyExpenses
             val categoryNames = categories.associate { it.id to it.name }
             val totalBudget = budgets.firstOrNull { it.categoryId == null }?.amountCents
                 ?: budgets.sumOf { it.amountCents }
-            val expenseByCategory = transactions.filter { it.txn.type.name == "EXPENSE" }
-                .groupBy { it.txn.categoryId }
-                .map { (id, list) ->
-                    CategoryTotal(id, categoryNames[id] ?: list.firstOrNull()?.categoryName ?: "未分类", list.sumOf { it.txn.amountCents })
-                }
-                .sortedByDescending { it.amountCents }
+            val expenseByCategory = categoryTotals.map {
+                it.copy(name = categoryNames[it.categoryId] ?: it.name)
+            }.sortedByDescending { it.amountCents }
             val budgetRows = budgets.mapNotNull { budget ->
                 if (budget.categoryId == null) null else BudgetRow(
                     categoryId = budget.categoryId,
@@ -98,9 +136,9 @@ class OverviewViewModel @Inject constructor(
             }
             val days = month.lengthOfMonth()
             val daily = LongArray(days)
-            transactions.filter { it.txn.type.name == "EXPENSE" }.forEach { t ->
-                val day = t.txn.date.dayOfMonth
-                if (day in 1..days) daily[day - 1] += t.txn.amountCents
+            dailyExpenses.forEach { total ->
+                val day = total.date.dayOfMonth
+                if (day in 1..days) daily[day - 1] = total.amountCents
             }
             OverviewUiState(
                 month = month,

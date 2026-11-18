@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -30,12 +31,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -52,6 +58,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.os.Build
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
@@ -90,6 +99,7 @@ import com.jianzhang.feature.settings.SettingsScreen
 import com.jianzhang.feature.stats.StatsScreen
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.launch
 
 @Composable
 fun JianZhangRoot(
@@ -98,6 +108,9 @@ fun JianZhangRoot(
     val settings by appViewModel.settings.collectAsStateWithLifecycle()
     val bootstrapState by appViewModel.bootstrapState.collectAsStateWithLifecycle()
     val lockUnlocked by appViewModel.lockUnlocked.collectAsStateWithLifecycle()
+    val onboardingAccounts by appViewModel.onboardingAccounts.collectAsStateWithLifecycle()
+    val onboardingBusy by appViewModel.onboardingBusy.collectAsStateWithLifecycle()
+    val onboardingError by appViewModel.onboardingError.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val appSettings = settings
     val context = LocalContext.current
@@ -115,6 +128,16 @@ fun JianZhangRoot(
         "light" -> false
         else -> systemDark
     }
+    SideEffect {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+            if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        }
+    }
     val fontScale = appSettings?.fontScale ?: 1f
     val density = LocalDensity.current
     val scaled = remember(density, fontScale) {
@@ -129,7 +152,13 @@ fun JianZhangRoot(
                     when {
                         appSettings == null -> StartupScreen()
                         appSettings.lockEnabled && !lockUnlocked -> LockScreen(gateOnly = true)
-                        else -> JianZhangNav()
+                        !appSettings.onboardingCompleted -> OnboardingScreen(
+                            accounts = onboardingAccounts,
+                            busy = onboardingBusy,
+                            error = onboardingError,
+                            onComplete = appViewModel::completeOnboarding,
+                        )
+                        else -> JianZhangNav(simpleMode = appSettings.simpleMode)
                     }
                 }
             }
@@ -138,8 +167,11 @@ fun JianZhangRoot(
 }
 
 @Composable
-private fun JianZhangNav() {
+private fun JianZhangNav(simpleMode: Boolean) {
     val nav = rememberNavController()
+    val context = LocalContext.current
+    val snackbars = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val hazeState = remember { HazeState() }
     val entry by nav.currentBackStackEntryAsState()
     val destination = entry?.destination
@@ -159,9 +191,14 @@ private fun JianZhangNav() {
             "ledger" -> LedgerRoute
             "stats" -> StatsRoute
             "record" -> RecordRoute()
+            "quick_expense" -> RecordRoute(quickExpense = true)
+            "settings" -> SettingsRoute
             else -> OverviewRoute
         }
-        nav.navigate(route) { launchSingleTop = true }
+        val alreadyRecording = nav.currentBackStackEntry?.arguments?.getBoolean("quickExpense") == true
+        if (target != "quick_expense" || !alreadyRecording) {
+            nav.navigate(route) { launchSingleTop = target != "quick_expense" }
+        }
         NavigationRequests.consume()
     }
     fun goMain(route: String) {
@@ -184,7 +221,14 @@ private fun JianZhangNav() {
             modifier = Modifier.fillMaxSize().statusBarsPadding().hazeSource(hazeState),
         ) {
             composable<OverviewRoute> {
-                OverviewScreen(
+                if (simpleMode) {
+                    SimpleHome(
+                        onRecord = { nav.navigate(RecordRoute(quickExpense = true)) },
+                        onLedger = { goMain("ledger") },
+                        onAllFeatures = { goMain("mine") },
+                        onSettings = { nav.navigate(SettingsRoute) },
+                    )
+                } else OverviewScreen(
                     onOpenRecord = { nav.navigate(RecordRoute()) },
                     onOpenBudget = { nav.navigate(BudgetRoute) },
                     onOpenPlanning = { nav.navigate(RecurringRoute) },
@@ -196,15 +240,29 @@ private fun JianZhangNav() {
             }
             composable<StatsRoute> { StatsScreen() }
             composable<MineRoute> { MineHome(nav::navigate) }
-            composable<RecordRoute> {
+            composable<RecordRoute> { recordEntry ->
                 RecordScreen(
                     onClose = { nav.popBackStack() },
-                    onSaved = { nav.popBackStack() },
+                    onSaved = {
+                        val message = if (recordEntry.arguments?.getLong("id", 0L)?.let { id -> id > 0L } == true) "修改已保存" else "已记入账本"
+                        nav.popBackStack()
+                        scope.launch {
+                            snackbars.currentSnackbarData?.dismiss()
+                            snackbars.showSnackbar(message)
+                        }
+                    },
+                    simpleMode = simpleMode,
                 )
             }
             composable<BudgetRoute> { BudgetScreen(onBack = { nav.popBackStack() }) }
             composable<RecurringRoute> { RecurringScreen(onBack = { nav.popBackStack() }) }
-            composable<ReminderRoute> { ReminderScreen(onBack = { nav.popBackStack() }, onOpenRecord = { nav.navigate(RecordRoute()) }) }
+            composable<ReminderRoute> {
+                ReminderScreen(
+                    onBack = { nav.popBackStack() },
+                    onOpenRecord = { nav.navigate(RecordRoute()) },
+                    onOpenSettings = { nav.navigate(SettingsRoute) },
+                )
+            }
             composable<TagsRoute> { TagsScreen(onBack = { nav.popBackStack() }) }
             composable<AccountsRoute> { AccountsScreen(onBack = { nav.popBackStack() }) }
             composable<AnalysisRoute> {
@@ -218,12 +276,19 @@ private fun JianZhangNav() {
                     onBack = { nav.popBackStack() },
                     onOpenLock = { nav.navigate(LockRoute) },
                     onOpenAbout = { nav.navigate(AboutRoute) },
+                    onPinQuickWidget = {
+                        val manager = AppWidgetManager.getInstance(context)
+                        manager.isRequestPinAppWidgetSupported && runCatching {
+                            manager.requestPinAppWidget(ComponentName(context, QuickExpenseWidget::class.java), null, null)
+                        }.getOrDefault(false)
+                    },
                 )
             }
             composable<AboutRoute> { AboutScreen(onBack = { nav.popBackStack() }) }
             composable<LockRoute> { LockScreen(onBack = { nav.popBackStack() }) }
         }
-        if (mainRoute != null) {
+        val showBottomBar = mainRoute != null && !(simpleMode && mainRoute == "overview")
+        if (showBottomBar && mainRoute != null) {
             GlassBottomBar(
                 hazeState = hazeState,
                 selectedRoute = mainRoute,
@@ -232,6 +297,11 @@ private fun JianZhangNav() {
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+        SnackbarHost(
+            hostState = snackbars,
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(bottom = if (showBottomBar) 78.dp else 10.dp),
+        )
     }
 }
 

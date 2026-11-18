@@ -60,6 +60,19 @@ interface TransactionDao {
         LEFT JOIN categories c ON c.id = t.category_id
         LEFT JOIN accounts a ON a.id = t.account_id
         WHERE t.date >= :start AND t.date < :end
+        ORDER BY t.date DESC, t.created_at DESC, t.id DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentRows(start: String, end: String, limit: Int): Flow<List<TransactionRow>>
+
+    @Query(
+        """
+        SELECT t.*, c.name AS category_name, c.icon AS category_icon, a.name AS account_name
+        FROM transactions t
+        LEFT JOIN categories c ON c.id = t.category_id
+        LEFT JOIN accounts a ON a.id = t.account_id
+        WHERE t.date >= :start AND t.date < :end
           AND (:type = '' OR t.type = :type)
           AND (:accountId IS NULL OR t.account_id = :accountId)
           AND (:tagId IS NULL OR EXISTS (
@@ -287,6 +300,9 @@ interface TransactionDao {
     @Insert
     suspend fun insert(entity: TransactionEntity): Long
 
+    @Insert
+    suspend fun insertAll(entities: List<TransactionEntity>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(entity: TransactionEntity): Long
 
@@ -320,6 +336,25 @@ interface TransactionDao {
         note: String,
         createdAt: String,
     ): Long?
+
+    @Query(
+        """
+        SELECT id FROM transactions
+        WHERE date = :date AND type = :type AND amount_cents = :amount
+          AND note = :note AND merchant = :merchant
+        LIMIT 1
+        """,
+    )
+    suspend fun findImportDuplicateId(
+        date: String,
+        type: String,
+        amount: Long,
+        note: String,
+        merchant: String,
+    ): Long?
+
+    @Query("SELECT id FROM transactions WHERE created_at = :createdAt LIMIT 1")
+    suspend fun findByCreatedAt(createdAt: String): Long?
 
     @Query(
         """
@@ -435,7 +470,7 @@ interface AccountDao {
           a.initial_cents
           + COALESCE((SELECT SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE -t.amount_cents END)
                       FROM transactions t WHERE t.account_id = a.id), 0)
-          + COALESCE((SELECT SUM(amount_cents - fee_cents) FROM transfers WHERE to_account_id = a.id), 0)
+          + COALESCE((SELECT SUM(amount_cents) FROM transfers WHERE to_account_id = a.id), 0)
           - COALESCE((SELECT SUM(amount_cents + fee_cents) FROM transfers WHERE from_account_id = a.id), 0)
           AS balance_cents
         FROM accounts a ORDER BY a.archived, a.sort, a.id
@@ -448,6 +483,17 @@ interface AccountDao {
 
     @Query("SELECT * FROM accounts WHERE id = :id LIMIT 1")
     suspend fun byId(id: Long): AccountEntity?
+
+    @Query(
+        """
+        SELECT
+          COALESCE((SELECT SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE -t.amount_cents END)
+                    FROM transactions t WHERE t.account_id = :id), 0)
+          + COALESCE((SELECT SUM(amount_cents) FROM transfers WHERE to_account_id = :id), 0)
+          - COALESCE((SELECT SUM(amount_cents + fee_cents) FROM transfers WHERE from_account_id = :id), 0)
+        """,
+    )
+    suspend fun activityCents(id: Long): Long
 
     @Query("SELECT id FROM accounts WHERE archived = 0 ORDER BY sort, id LIMIT 1")
     suspend fun firstActiveId(): Long?

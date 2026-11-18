@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jianzhang.core.data.BackupPasswordRequiredException
+import com.jianzhang.core.data.BillStatementParser
 import com.jianzhang.core.data.LedgerRepository
 import com.jianzhang.core.data.SettingsStore
 import com.jianzhang.core.model.Account
@@ -35,6 +36,7 @@ data class PendingEncryptedImport(
 )
 
 private const val MAX_BACKUP_BYTES = 128 * 1024 * 1024
+private const val MAX_STATEMENT_BYTES = 64 * 1024 * 1024
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -58,19 +60,20 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun setTheme(mode: String) = run { viewModelScope.launch { settingsStore.setTheme(mode) } }
+    fun setSimpleMode(enabled: Boolean) = run { viewModelScope.launch { settingsStore.setSimpleMode(enabled) } }
     fun setFontScale(scale: Float) = run { viewModelScope.launch { settingsStore.setFontScale(scale) } }
     fun setDefaultType(type: TxnType) = run { viewModelScope.launch { settingsStore.setDefaultType(type) } }
     fun setDefaultAccount(id: Long?) = run { viewModelScope.launch { settingsStore.setDefaultAccount(id) } }
     fun setRememberCategory(value: Boolean) = run { viewModelScope.launch { settingsStore.setRememberCategory(value) } }
     fun setShowSign(value: Boolean) = run { viewModelScope.launch { settingsStore.setShowSign(value) } }
 
-    fun saveCategory(id: Long?, type: TxnType, name: String) {
+    fun saveCategory(id: Long?, type: TxnType, name: String, icon: String) {
         if (name.isBlank()) {
             error.value = "分类名称不能为空"
             return
         }
         viewModelScope.launch {
-            runCatching { repository.saveCategory(id, type, name.trim(), "more-horizontal") }
+            runCatching { repository.saveCategory(id, type, name.trim(), icon) }
                 .onFailure { error.value = it.message ?: "分类保存失败" }
         }
     }
@@ -139,32 +142,72 @@ class SettingsViewModel @Inject constructor(
             error.value = "导出已取消，请重新操作"
             return
         }
-        write(uri, "加密备份已导出") {
+        write(
+            uri = uri,
+            successMessage = "加密备份已导出",
+            afterSuccess = { settingsStore.markBackupCompleted() },
+        ) {
             repository.buildEncryptedBackup(password)
         }
     }
 
-    fun exportBackup(uri: Uri) = write(uri, "明文备份已导出（未加密）") {
-        repository.buildBackupJson()
-    }
+    fun exportBackup(uri: Uri) = write(
+        uri = uri,
+        successMessage = "明文备份已导出（未加密）",
+        afterSuccess = { settingsStore.markBackupCompleted() },
+    ) { repository.buildBackupJson() }
 
     fun exportCsv(uri: Uri) = write(uri, "CSV 已导出") { repository.buildCsv() }
+
+    fun importBillStatement(uri: Uri) {
+        viewModelScope.launch {
+            busy.value = true
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_STATEMENT_BYTES) error("账单文件过大")
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray()
+                    } ?: error("无法读取所选文件")
+                }
+                val rows = BillStatementParser.parse(BillStatementParser.decode(bytes))
+                if (rows.isEmpty()) error("未识别到支付宝或微信账单明细，请导出官方 CSV 后重试")
+                val result = withContext(Dispatchers.IO) { repository.importStatements(rows) }
+                "已导入 ${result.imported} 笔账单" +
+                    if (result.skipped > 0) "，跳过 ${result.skipped} 笔重复记录" else ""
+            }.onSuccess { message.value = it }
+                .onFailure { error.value = it.message ?: "账单导入失败，现有数据未被修改" }
+            busy.value = false
+        }
+    }
 
     private fun write(
         uri: Uri,
         successMessage: String,
+        afterSuccess: suspend () -> Unit = {},
         build: suspend () -> String,
     ) {
         viewModelScope.launch {
             busy.value = true
             runCatching {
+                val content = withContext(Dispatchers.IO) {
+                    build()
+                }
                 withContext(Dispatchers.IO) {
-                    val content = build()
                     context.contentResolver.openOutputStream(uri)?.use { stream ->
                         stream.write(content.toByteArray(Charsets.UTF_8))
                     } ?: error("无法写入所选文件")
                 }
             }.onSuccess {
+                runCatching { afterSuccess() }
                 message.value = successMessage
             }.onFailure {
                 error.value = it.message ?: "导出失败"

@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">简账</string>
+    <string name="quick_expense_short">记支出</string>
+    <string name="quick_expense_long">快速记一笔支出</string>
+    <string name="quick_expense_widget_description">打开简账的支出记账页；不显示账目或余额。</string>
 </resources>

@@ -87,7 +87,10 @@ class DatabaseBootstrap @Inject constructor(
         _state.value = BootstrapState.Loading
         var database: AppDatabase? = null
         try {
+            val existingInstall = context.getDatabasePath(AppDatabase.NAME).exists() ||
+                context.getDatabasePath("jianzhang.db").exists()
             settingsStore.migrateLegacyIfNeeded()
+            settingsStore.initializeOnboardingState(existingInstall)
             val passphrase = keyManager.passphrase()
             database = AppDatabase.build(context, passphrase)
             database.openHelper.writableDatabase

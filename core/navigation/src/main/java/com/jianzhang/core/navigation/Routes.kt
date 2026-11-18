@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object LedgerRoute
 @Serializable data object StatsRoute
 @Serializable data object MineRoute
-@Serializable data class RecordRoute(val id: Long? = null, val amountCents: Long? = null, val type: String = "EXPENSE")
+@Serializable data class RecordRoute(val id: Long? = null, val amountCents: Long? = null, val type: String = "EXPENSE", val quickExpense: Boolean = false)
 @Serializable data object BudgetRoute
 @Serializable data object RecurringRoute
 @Serializable data object ReminderRoute

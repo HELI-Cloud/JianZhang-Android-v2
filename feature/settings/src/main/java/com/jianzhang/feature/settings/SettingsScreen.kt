@@ -2,6 +2,7 @@ package com.jianzhang.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +33,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -43,12 +45,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jianzhang.core.data.BackupCrypto
+import com.jianzhang.core.designsystem.categoryGlyph
+import com.jianzhang.core.designsystem.categoryGlyphs
 import com.jianzhang.core.designsystem.GlassPrimaryButton
 import com.jianzhang.core.designsystem.Jz
 import com.jianzhang.core.designsystem.JzDivider
@@ -64,6 +69,7 @@ fun SettingsScreen(
     onBack: () -> Unit = {},
     onOpenLock: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
+    onPinQuickWidget: () -> Boolean = { false },
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -74,6 +80,7 @@ fun SettingsScreen(
     val importPasswordError by viewModel.importPasswordError.collectAsStateWithLifecycle()
     val settings = state.settings
 
+    var manualWidgetHint by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmReplace by remember { mutableStateOf(false) }
@@ -97,6 +104,9 @@ fun SettingsScreen(
     val importReplace = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let { viewModel.importBackup(it, replace = true) } }
+    val importBill = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::importBillStatement) }
 
     val stamp = LocalDate.now().toString().replace("-", "")
 
@@ -131,6 +141,17 @@ fun SettingsScreen(
                     Choice("标准", settings.fontScale in 0.95f..1.05f) { viewModel.setFontScale(1f) }
                     Choice("大", settings.fontScale > 1.05f) { viewModel.setFontScale(1.15f) }
                 }
+                Spacer(Modifier.height(12.dp))
+                ToggleRow(
+                    "大字简洁模式", "首页只显示余额、本月支出和记账入口", settings.simpleMode, viewModel::setSimpleMode,
+                )
+                SectionTitle("快捷记账")
+                ActionRow(
+                    "添加桌面记账小组件",
+                    if (manualWidgetHint) "在桌面长按空白处，打开「小组件」，搜索简账"
+                    else "点小组件，或长按简账图标选「记支出」",
+                ) { manualWidgetHint = !onPinQuickWidget() }
+                JzDivider()
                 SectionTitle("记账默认值")
                 Label("默认类型")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -177,6 +198,9 @@ fun SettingsScreen(
                 ActionRow("导出 CSV", "可用 Excel 打开，UTF-8 带 BOM") {
                     exportCsv.launch("jianzhang-$stamp.csv")
                 }
+                ActionRow("导入支付宝 / 微信账单", "直接解析官方 CSV，重复记录自动跳过") {
+                    importBill.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                }
                 ActionRow("清空全部数据", "不可撤销，会恢复默认分类", danger = true) {
                     confirmReset = true
                 }
@@ -205,7 +229,7 @@ fun SettingsScreen(
         CategoryDialog(
             categories = state.categories,
             onDismiss = { showCategories = false },
-            onSave = { id, type, name -> viewModel.saveCategory(id, type, name) },
+            onSave = viewModel::saveCategory,
             onDelete = viewModel::deleteCategory,
         )
     }
@@ -400,7 +424,10 @@ private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ToggleRow(title: String, caption: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 52.dp)
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -409,7 +436,7 @@ private fun ToggleRow(title: String, caption: String, checked: Boolean, onChange
             Text(caption, style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink3)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
     JzDivider()
 }
@@ -540,10 +567,11 @@ private fun AiSection(
 private fun CategoryDialog(
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onSave: (Long?, TxnType, String) -> Unit,
+    onSave: (Long?, TxnType, String, String) -> Unit,
     onDelete: (Category) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var icon by remember { mutableStateOf("more-horizontal") }
     var type by remember { mutableStateOf(TxnType.EXPENSE) }
     var pendingDelete by remember { mutableStateOf<Category?>(null) }
     var pendingEdit by remember { mutableStateOf<Category?>(null) }
@@ -569,18 +597,22 @@ private fun CategoryDialog(
                     Spacer(Modifier.width(8.dp))
                     JzOutlinedButton("添加", onClick = {
                         if (name.isNotBlank()) {
-                            onSave(null, type, name)
+                            onSave(null, type, name, icon)
                             name = ""
+                            icon = "more-horizontal"
                         }
                     })
                 }
-                Spacer(Modifier.height(10.dp))
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                CategoryIconPicker(icon, onSelect = { icon = it })
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     items(categories, key = { it.id }) { category ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Icon(categoryGlyph(category.icon).image, null, tint = Jz.colors.ink2, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 category.name,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -610,6 +642,7 @@ private fun CategoryDialog(
     pendingEdit?.let { category ->
         var editName by remember(category.id) { mutableStateOf(category.name) }
         var editType by remember(category.id) { mutableStateOf(category.type) }
+        var editIcon by remember(category.id) { mutableStateOf(category.icon) }
         AlertDialog(
             onDismissRequest = { pendingEdit = null },
             title = { Text("编辑分类") },
@@ -627,12 +660,13 @@ private fun CategoryDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    CategoryIconPicker(editIcon, onSelect = { editIcon = it })
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     if (editName.isNotBlank()) {
-                        onSave(category.id, editType, editName.trim())
+                        onSave(category.id, editType, editName.trim(), editIcon)
                         pendingEdit = null
                     }
                 }) { Text("保存") }
@@ -656,7 +690,25 @@ private fun CategoryDialog(
     }
 }
 
-
-
-
-
+@Composable
+private fun CategoryIconPicker(selected: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = categoryGlyph(selected)
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(current.image, null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("图标：${current.label}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 320.dp)) {
+            categoryGlyphs.forEach { glyph ->
+                DropdownMenuItem(
+                    text = { Text(glyph.label) },
+                    leadingIcon = { Icon(glyph.image, null) },
+                    onClick = { onSelect(glyph.key); expanded = false },
+                    trailingIcon = { if (glyph.key == selected) Text("已选") },
+                )
+            }
+        }
+    }
+}

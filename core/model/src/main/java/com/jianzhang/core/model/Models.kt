@@ -172,6 +172,13 @@ data class AppSettings(
     val aiTimeoutSeconds: Int = 90,
     val showAmountSign: Boolean = true,
     val biometricEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = true,
+    val backupReminder: Boolean = true,
+    val lastBackupAtEpochMillis: Long = 0L,
+    val simpleMode: Boolean = false,
+    val lastExpenseCategoryId: Long? = null,
+    val lastIncomeCategoryId: Long? = null,
+    val lastExpenseAccountId: Long? = null,
 )
 
 data class AiRequest(
@@ -208,7 +215,7 @@ data class BackupResult(
     val skipped: Int = 0,
 )
 
-enum class ReminderKind { BUDGET, BILL, DAILY, WEEKLY }
+enum class ReminderKind { BUDGET, BILL, DAILY, WEEKLY, BACKUP }
 enum class ReminderLevel { INFO, WARN, DANGER }
 
 data class ReminderItem(

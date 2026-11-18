@@ -68,6 +68,7 @@ private val weekLabels = listOf("周一", "周二", "周三", "周四", "周五"
 fun ReminderScreen(
     onBack: () -> Unit = {},
     onOpenRecord: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     viewModel: PlanningViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -174,6 +175,9 @@ fun ReminderScreen(
                 FlagLine("每周小结", "每周固定一天回顾账本", settings.weeklyReminder) {
                     viewModel.saveReminderSettings(settings.copy(weeklyReminder = it))
                 }
+                FlagLine("备份提醒", "有流水且超过 30 天未备份时提示", settings.backupReminder) {
+                    viewModel.saveReminderSettings(settings.copy(backupReminder = it))
+                }
                 FlagLine(
                     label = "系统通知",
                     caption = if (notificationsGranted) "通过通知栏送达提醒" else "权限未开启，提醒不会出现",
@@ -242,6 +246,7 @@ fun ReminderScreen(
                     onConfirm = { item.ruleId?.let(viewModel::confirmRecurring) },
                     onOpen = {
                         if (item.route == "record") onOpenRecord()
+                        if (item.route == "settings") onOpenSettings()
                     },
                 )
             }
@@ -290,7 +295,8 @@ private fun canScheduleExactAlarms(context: Context): Boolean =
         context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
 
 private fun hasAnyReminder(settings: AppSettings): Boolean =
-    settings.budgetAlert || settings.billAlert || settings.dailyReminder || settings.weeklyReminder
+    settings.budgetAlert || settings.billAlert || settings.dailyReminder ||
+        settings.weeklyReminder || settings.backupReminder
 
 private fun openNotificationSettings(context: Context) {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {

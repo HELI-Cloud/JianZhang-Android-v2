@@ -32,6 +32,10 @@ class SettingsStore(
         val lockSalt = stringPreferencesKey("lock_salt")
         val theme = stringPreferencesKey("theme")
         val fontScale = floatPreferencesKey("font_scale")
+        val simpleMode = booleanPreferencesKey("simple_mode")
+        val lastExpenseCategory = longPreferencesKey("last_expense_category")
+        val lastIncomeCategory = longPreferencesKey("last_income_category")
+        val lastExpenseAccount = longPreferencesKey("last_expense_account")
         val fontFamily = stringPreferencesKey("font_family")
         val defaultAccount = longPreferencesKey("default_account")
         val defaultType = stringPreferencesKey("default_type")
@@ -52,6 +56,9 @@ class SettingsStore(
         val aiTimeout = intPreferencesKey("ai_timeout")
         val showSign = booleanPreferencesKey("show_sign")
         val biometric = booleanPreferencesKey("biometric")
+        val onboardingCompleted = booleanPreferencesKey("onboarding_completed")
+        val backupReminder = booleanPreferencesKey("backup_reminder")
+        val lastBackupAt = longPreferencesKey("last_backup_at")
         val lockFailedAttempts = intPreferencesKey("lock_failed_attempts")
         val lockUntil = longPreferencesKey("lock_until")
     }
@@ -85,10 +92,25 @@ class SettingsStore(
             aiTimeoutSeconds = p[K.aiTimeout] ?: 90,
             showAmountSign = p[K.showSign] ?: true,
             biometricEnabled = p[K.biometric] ?: false,
+            onboardingCompleted = p[K.onboardingCompleted] ?: true,
+            backupReminder = p[K.backupReminder] ?: true,
+            lastBackupAtEpochMillis = p[K.lastBackupAt] ?: 0L,
+            simpleMode = p[K.simpleMode] ?: false,
+            lastExpenseCategoryId = p[K.lastExpenseCategory],
+            lastIncomeCategoryId = p[K.lastIncomeCategory],
+            lastExpenseAccountId = p[K.lastExpenseAccount],
         )
     }
 
     suspend fun snapshot(): AppSettings = settings.first()
+
+    suspend fun initializeOnboardingState(existingInstall: Boolean) {
+        context.settingsDataStore.edit { p ->
+            if (p[K.onboardingCompleted] == null) {
+                p[K.onboardingCompleted] = existingInstall
+            }
+        }
+    }
 
     suspend fun migrateLegacyIfNeeded() {
         if (context.settingsDataStore.data.first()[K.migrated] == "1") return
@@ -174,6 +196,8 @@ class SettingsStore(
 
     suspend fun setTheme(mode: String) = context.settingsDataStore.edit { it[K.theme] = mode }
 
+    suspend fun setSimpleMode(enabled: Boolean) = context.settingsDataStore.edit { it[K.simpleMode] = enabled }
+
     suspend fun setFontScale(scale: Float) = context.settingsDataStore.edit { it[K.fontScale] = scale.coerceIn(0.85f, 1.3f) }
 
     suspend fun setFontFamily(family: String) = context.settingsDataStore.edit { it[K.fontFamily] = family }
@@ -186,8 +210,14 @@ class SettingsStore(
 
     suspend fun setRememberCategory(remember: Boolean) = context.settingsDataStore.edit { it[K.rememberCategory] = remember }
 
-    suspend fun setLastCategory(id: Long?) {
-        context.settingsDataStore.edit { if (id == null) it.remove(K.lastCategory) else it[K.lastCategory] = id }
+    suspend fun rememberNewRecord(type: TxnType, categoryId: Long?, accountId: Long?) {
+        context.settingsDataStore.edit { p ->
+            if (categoryId != null) {
+                val key = if (type == TxnType.EXPENSE) K.lastExpenseCategory else K.lastIncomeCategory
+                p[key] = categoryId
+            }
+            if (type == TxnType.EXPENSE && accountId != null) p[K.lastExpenseAccount] = accountId
+        }
     }
 
     suspend fun setReminderTime(hour: Int, minute: Int): Unit { context.settingsDataStore.edit {
@@ -202,6 +232,7 @@ class SettingsStore(
         weeklyReminder: Boolean,
         weeklyWeekday: Int,
         systemNotify: Boolean,
+        backupReminder: Boolean = true,
     ): Unit { context.settingsDataStore.edit {
         it[K.budgetAlert] = budgetAlert
         it[K.billAlert] = billAlert
@@ -209,6 +240,7 @@ class SettingsStore(
         it[K.weeklyReminder] = weeklyReminder
         it[K.weeklyWeekday] = weeklyWeekday.coerceIn(0, 6)
         it[K.systemNotify] = systemNotify
+        it[K.backupReminder] = backupReminder
     } }
 
     suspend fun setAi(endpoint: String, apiKey: String, model: String, temperature: Double, timeout: Int) {
@@ -223,6 +255,12 @@ class SettingsStore(
 
     suspend fun clearAiKey() = context.settingsDataStore.edit { it.remove(K.aiKey) }
     suspend fun setShowSign(show: Boolean) = context.settingsDataStore.edit { it[K.showSign] = show }
+    suspend fun setOnboardingCompleted(completed: Boolean) =
+        context.settingsDataStore.edit { it[K.onboardingCompleted] = completed }
+
+    suspend fun markBackupCompleted() = context.settingsDataStore.edit {
+        it[K.lastBackupAt] = System.currentTimeMillis()
+    }
 
     suspend fun setBiometric(enabled: Boolean) = context.settingsDataStore.edit { it[K.biometric] = enabled }
 

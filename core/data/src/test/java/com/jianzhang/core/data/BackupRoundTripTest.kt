@@ -3,6 +3,7 @@ package com.jianzhang.core.data
 import androidx.room.Room
 import com.google.common.truth.Truth.assertThat
 import com.jianzhang.core.database.AppDatabase
+import com.jianzhang.core.database.TransactionEntity
 import com.jianzhang.core.model.AccountKind
 import com.jianzhang.core.model.RecurrenceFrequency
 import com.jianzhang.core.model.TxnType
@@ -190,5 +191,51 @@ class BackupRoundTripTest {
 
         assertThat(result.transactions).isEqualTo(1)
         assertThat(targetDb.transactionDao().count()).isEqualTo(1)
+    }
+
+    @Test
+    fun `merge mode remaps transaction recurring ids`() = runBlocking {
+        val sourceAccount = source.saveAccount(
+            id = null,
+            input = NewAccount("来源账户", AccountKind.BANK, 0),
+        )
+        val category = sourceDb.categoryDao().findId(TxnType.EXPENSE.name, "其他")!!
+        val recurringId = source.saveRecurring(
+            id = null,
+            input = NewRecurring(
+                type = TxnType.EXPENSE,
+                amountCents = 1_000,
+                categoryId = category,
+                accountId = sourceAccount,
+                note = "周期测试",
+                frequency = RecurrenceFrequency.MONTHLY,
+                intervalCount = 1,
+                weekday = 1,
+                dayOfMonth = 1,
+                monthOfYear = 1,
+                startDate = LocalDate.of(2026, 1, 1),
+                endDate = null,
+                autoCreate = false,
+            ),
+        )
+        sourceDb.transactionDao().insert(
+            TransactionEntity(
+                type = TxnType.EXPENSE.name,
+                amountCents = 1_000,
+                categoryId = category,
+                accountId = sourceAccount,
+                note = "周期流水",
+                date = "2026-01-01",
+                recurringId = recurringId,
+            ),
+        )
+        target.seedIfEmpty()
+
+        val result = target.importBackup(source.buildBackupJson(), replace = false)
+
+        assertThat(result.ok).isTrue()
+        val importedRule = targetDb.recurringDao().all().first { it.note == "周期测试" }
+        val importedTransaction = targetDb.transactionDao().all().first { it.note == "周期流水" }
+        assertThat(importedTransaction.recurringId).isEqualTo(importedRule.id)
     }
 }

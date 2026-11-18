@@ -106,7 +106,12 @@ fun StatsScreen(
                         mom = state.expenseMom,
                         yoy = state.expenseYoy,
                     )
-                    SectionTitle("年度走势", "${java.time.YearMonth.now().year} 年")
+                    val years = if (state.start.year == state.end.year) {
+                        "${state.start.year} 年"
+                    } else {
+                        "${state.start.year}–${state.end.year} 年"
+                    }
+                    SectionTitle("区间走势", years)
                     AnnualBars(state.months)
                     SectionTitle("日支出", "所选区间")
                     DailyLine(state.daily)

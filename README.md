@@ -27,7 +27,7 @@ feature/
 ## 构建
 
 ```powershell
-$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21'
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot'
 .\gradlew.bat :app:assembleDebug :app:lintDebug `
   :core:common:testDebugUnitTest :core:data:testDebugUnitTest :core:database:testDebugUnitTest `
   --no-configuration-cache --console=plain
@@ -46,7 +46,16 @@ $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21'
 - 网络：仅 `INTERNET` + `POST_NOTIFICATIONS`（另有 WorkManager 合并权限）；`cleartextTrafficPermitted=false`。
 - `allowBackup=false`，数据提取规则排除数据库与偏好。
 
+## 快捷记账与大字简洁模式（2.1.0 候选）
+
+- 「我的 → 设置 → 大字简洁模式」切换首页；简洁首页仍保留流水、全部功能和设置入口。
+- 「我的 → 设置 → 添加桌面记账小组件」由系统确认添加。也可从桌面小组件列表添加「简账 · 记支出」。
+- 长按简账应用图标 → 「记支出」。桌面入口直接打开支出表单，不展示账户数据、不自动保存。
+- 快捷表单优先选设置中的在用账户，其次是上次支出的在用账户；分类按收支分开记忆，未命中时优先「其他」。
+- 「我的 → 设置 → 管理分类」里新增或编辑分类时可选择图标。图标键与旧版账本和备份兼容。
+
 ## 文档
 
-- `RELEASE.md`：本次构建产物、校验值、已验证与未验证项。
+- `RELEASE.md`：稳定发布记录。
+- `docs/RELEASE-2.1.0-CANDIDATE.md`：2.1.0 候选版产物与验收范围。
 - `docs/LEGACY-FEATURES.md`：旧版功能逐项对照。

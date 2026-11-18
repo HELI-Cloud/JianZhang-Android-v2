@@ -61,7 +61,7 @@ fun AccountsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
-    var editing by remember { mutableStateOf<Account?>(null) }
+    var editing by remember { mutableStateOf<AccountBalance?>(null) }
     var addOpen by remember { mutableStateOf(false) }
     var transferOpen by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Account?>(null) }
@@ -94,7 +94,7 @@ fun AccountsScreen(
             val item = state.balances[index]
             AccountRow(
                 item = item,
-                onEdit = { editing = item.account },
+                onEdit = { editing = item },
                 onArchive = { viewModel.archiveAccount(item.account, !item.account.archived) },
                 onDelete = { deleting = item.account },
             )
@@ -116,10 +116,10 @@ fun AccountsScreen(
 
     if (addOpen || editing != null) {
         AccountDialog(
-            account = editing,
+            accountBalance = editing,
             onDismiss = { addOpen = false; editing = null },
             onSave = { name, kind, initial, color ->
-                viewModel.saveAccount(editing?.id, name, kind, initial, color, "wallet")
+                viewModel.saveAccount(editing?.account?.id, name, kind, initial, color, "wallet")
                 addOpen = false
                 editing = null
             },
@@ -261,12 +261,13 @@ private fun TransferRow(transfer: Transfer, balances: List<AccountBalance>, onDe
 
 @Composable
 private fun AccountDialog(
-    account: Account?,
+    accountBalance: AccountBalance?,
     onDismiss: () -> Unit,
     onSave: (String, AccountKind, Long, String) -> Unit,
 ) {
+    val account = accountBalance?.account
     var name by remember { mutableStateOf(account?.name ?: "") }
-    var initial by remember { mutableStateOf(if (account == null) "" else Money.format(account.initialCents)) }
+    var initial by remember { mutableStateOf(if (accountBalance == null) "" else Money.format(accountBalance.balanceCents)) }
     var kind by remember { mutableStateOf(account?.kind ?: AccountKind.CASH) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -275,7 +276,12 @@ private fun AccountDialog(
             Column {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("账户名称") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = initial, onValueChange = { initial = it }, label = { Text("初始余额") }, singleLine = true)
+                OutlinedTextField(
+                    value = initial,
+                    onValueChange = { initial = it },
+                    label = { Text(if (account == null) "初始余额" else "余额") },
+                    singleLine = true,
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     AccountKind.entries.take(4).forEach {

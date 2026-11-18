@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 enum class StatsRange(val label: String) {
@@ -86,9 +88,9 @@ class StatsViewModel @Inject constructor(
                 repository.tags,
                 repository.observeDailySums(Dates.iso(start), Dates.iso(end.plusDays(1))),
                 repository.observeMonthlyAggregates(
-                    Dates.iso(YearMonth.now().withMonth(1).atDay(1)),
-                    Dates.iso(LocalDate.now().plusDays(1)),
-                ),
+                    Dates.iso(start.withDayOfMonth(1)),
+                    Dates.iso(end.withDayOfMonth(1).plusMonths(1)),
+                ).map { values -> fillMonthlyRange(start, end, values) },
             ) { summary, categories, tags, daily, months ->
                 CoreStats(summary, categories, tags, daily, months)
             }
@@ -135,9 +137,37 @@ class StatsViewModel @Inject constructor(
         }
     }
 
-    private fun previousBounds(start: LocalDate, end: LocalDate): Pair<LocalDate, LocalDate> =
-        start.minusMonths(1) to end.minusMonths(1)
+}
 
-    private fun yearAgoBounds(start: LocalDate, end: LocalDate): Pair<LocalDate, LocalDate> =
-        start.minusYears(1) to end.minusYears(1)
+internal fun previousBounds(start: LocalDate, end: LocalDate): Pair<LocalDate, LocalDate> =
+    equalLengthShiftedBounds(start, end) { it.minusMonths(1) }
+
+internal fun yearAgoBounds(start: LocalDate, end: LocalDate): Pair<LocalDate, LocalDate> =
+    equalLengthShiftedBounds(start, end) { it.minusYears(1) }
+
+private fun equalLengthShiftedBounds(
+    start: LocalDate,
+    end: LocalDate,
+    shiftEnd: (LocalDate) -> LocalDate,
+): Pair<LocalDate, LocalDate> {
+    val length = ChronoUnit.DAYS.between(start, end) + 1
+    val shiftedEnd = shiftEnd(end)
+    return shiftedEnd.minusDays(length - 1) to shiftedEnd
+}
+
+private fun fillMonthlyRange(
+    start: LocalDate,
+    end: LocalDate,
+    values: List<MonthAggregate>,
+): List<MonthAggregate> {
+    val byMonth = values.associateBy { it.month }
+    val first = YearMonth.from(start)
+    val last = YearMonth.from(end)
+    val out = mutableListOf<MonthAggregate>()
+    var month = first
+    while (!month.isAfter(last)) {
+        out += byMonth[month] ?: MonthAggregate(month, incomeCents = 0, expenseCents = 0)
+        month = month.plusMonths(1)
+    }
+    return out
 }

@@ -6,6 +6,7 @@ import com.jianzhang.core.common.Dates
 import com.jianzhang.core.common.Money
 import com.jianzhang.core.data.LedgerRepository
 import com.jianzhang.core.data.NewRecurring
+import com.jianzhang.core.data.ReminderRules
 import com.jianzhang.core.data.SettingsStore
 import com.jianzhang.core.model.Account
 import com.jianzhang.core.model.AppSettings
@@ -14,12 +15,9 @@ import com.jianzhang.core.model.MonthSummary
 import com.jianzhang.core.model.RecurrenceFrequency
 import com.jianzhang.core.model.RecurringRule
 import com.jianzhang.core.model.ReminderItem
-import com.jianzhang.core.model.ReminderKind
-import com.jianzhang.core.model.ReminderLevel
 import com.jianzhang.core.model.Tag
 import com.jianzhang.core.model.TagUsage
 import com.jianzhang.core.model.TxnType
-import com.jianzhang.core.model.TxnWithCategory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -84,12 +83,10 @@ class PlanningViewModel @Inject constructor(
             repository.observeBudgets(m),
             repository.observeSums(m),
             repository.categories,
-            repository.observeTransactions(m),
-        ) { budgets, summary, categories, transactions ->
+            repository.observeCategoryTotals(m),
+        ) { budgets, summary, categories, categoryTotals ->
             val total = budgets.firstOrNull { it.categoryId == null }?.amountCents ?: budgets.sumOf { it.amountCents }
-            val spent = transactions.filter { it.txn.type == TxnType.EXPENSE }
-                .groupBy { it.txn.categoryId }
-                .mapValues { (_, value) -> value.sumOf { it.txn.amountCents } }
+            val spent = categoryTotals.associate { it.categoryId to it.amountCents }
             val names = categories.associate { it.id to it.name }
             BudgetUiState(
                 month = m,
@@ -108,28 +105,26 @@ class PlanningViewModel @Inject constructor(
         val settings: AppSettings,
         val recurring: List<RecurringRule>,
         val tags: List<TagUsage>,
-        val monthTxns: List<TxnWithCategory>,
-        val dismissed: Set<String>,
     )
 
     private val partial = combine(
         repository.recurring,
         repository.tagUsage,
-        repository.observeTransactions(YearMonth.now()),
-        repository.dismissedReminderKeys,
         settingsStore.settings,
-    ) { recurring, tags, monthTxns, dismissed, settings ->
-        Partial(settings, recurring, tags, monthTxns, dismissed)
+    ) { recurring, tags, settings ->
+        Partial(settings, recurring, tags)
     }
 
     val state = combine(partial, budgetState, repository.activeAccounts) { p, budgets, accounts ->
+        Triple(p, budgets, accounts)
+    }.mapLatest { (p, budgets, accounts) ->
         PlanningUiState(
             settings = p.settings,
             budgets = budgets,
             accounts = accounts,
             recurring = p.recurring,
             tags = p.tags,
-            reminders = buildReminders(p.recurring, p.monthTxns, budgets, p.settings, p.dismissed),
+            reminders = ReminderRules.build(repository, p.settings),
             loading = false,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlanningUiState())
@@ -257,6 +252,7 @@ class PlanningViewModel @Inject constructor(
                     weeklyReminder = settings.weeklyReminder,
                     weeklyWeekday = settings.weeklyReminderWeekday,
                     systemNotify = settings.systemNotify,
+                    backupReminder = settings.backupReminder,
                 )
             }.onFailure { error.value = it.message ?: "提醒设置保存失败" }
         }
@@ -269,72 +265,5 @@ class PlanningViewModel @Inject constructor(
         }
     }
     fun clearError() { error.value = null }
-
-    private fun buildReminders(
-        recurring: List<RecurringRule>,
-        monthTxns: List<TxnWithCategory>,
-        budgets: BudgetUiState,
-        settings: AppSettings,
-        dismissed: Set<String>,
-    ): List<ReminderItem> {
-        val items = mutableListOf<ReminderItem>()
-        val today = LocalDate.now()
-        if (settings.budgetAlert && budgets.totalBudgetCents > 0) {
-            val ratio = budgets.expenseCents.toFloat() / budgets.totalBudgetCents
-            if (ratio >= 0.8f) {
-                val key = "budget:${budgets.month}:${if (ratio >= 1f) "over" else "near"}"
-                items += ReminderItem(
-                    key = key,
-                    kind = ReminderKind.BUDGET,
-                    title = if (ratio >= 1f) "本月预算已超支" else "本月预算接近上限",
-                    body = if (ratio >= 1f) {
-                        "已支出 ¥${Money.format(budgets.expenseCents)}，超出 ¥${Money.format(-budgets.remaining)}"
-                    } else {
-                        "已使用 ${(ratio * 100).toInt()}%，剩余 ¥${Money.format(budgets.remaining)}"
-                    },
-                    level = if (ratio >= 1f) ReminderLevel.DANGER else ReminderLevel.WARN,
-                    route = "budget",
-                )
-            }
-        }
-        if (settings.billAlert) {
-            recurring.filter { it.enabled && !it.nextDate.isAfter(today.plusDays(3)) }.forEach { rule ->
-                items += ReminderItem(
-                    key = "bill:${rule.id}:${rule.nextDate}",
-                    kind = ReminderKind.BILL,
-                    title = "周期账单即将到期",
-                    body = "${rule.note.ifBlank { "固定收支" }} · ¥${Money.format(rule.amountCents)} · ${rule.nextDate}",
-                    level = if (rule.nextDate.isBefore(today)) ReminderLevel.WARN else ReminderLevel.INFO,
-                    route = "recurring",
-                    ruleId = rule.id,
-                    confirmable = true,
-                )
-            }
-        }
-        if (settings.dailyReminder && !monthTxns.any { it.txn.date == today }) {
-            items += ReminderItem(
-                key = "daily:$today",
-                kind = ReminderKind.DAILY,
-                title = "今天还没有记账",
-                body = "花一分钟把今天的收支记下来。",
-                level = ReminderLevel.INFO,
-                route = "record",
-            )
-        }
-        if (settings.weeklyReminder && today.dayOfWeek.value % 7 == settings.weeklyReminderWeekday % 7) {
-            val (start, end) = Dates.weekStart(today) to today
-            val weekExpense = monthTxns.filter { it.txn.date in start..end && it.txn.type == TxnType.EXPENSE }
-                .sumOf { it.txn.amountCents }
-            items += ReminderItem(
-                key = "weekly:${Dates.iso(start)}",
-                kind = ReminderKind.WEEKLY,
-                title = "本周账本小结",
-                body = "本周支出 ¥${Money.format(weekExpense)}，打开统计看看结构。",
-                level = ReminderLevel.INFO,
-                route = "stats",
-            )
-        }
-        return items.filter { it.key !in dismissed }
-    }
 }
 
