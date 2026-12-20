@@ -4,15 +4,25 @@ plugins {
     id("jianzhang.android.application")
 }
 
+// Deliberate opt-in. No font file is stored in the checkout or the default APK.
+val personalTypeface = providers.gradleProperty("personalTypeface").orNull == "true"
+
 android {
     namespace = "com.jianzhang.app"
 
     defaultConfig {
         applicationId = "com.jianzhang.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 15
-        versionName = "2.1.0"
+        versionCode = 54
+        versionName = if (personalTypeface) "3.0.0-personal" else "3.0.0"
+    }
+
+    if (personalTypeface) {
+        val privateAssets = layout.buildDirectory.dir("personal-font/assets").get().asFile
+        check(privateAssets.resolve("fonts/private_default.otf").isFile) {
+            "Personal font opted in, but the local font asset is missing."
+        }
+        sourceSets.getByName("release").assets.srcDir(privateAssets)
     }
 
     signingConfigs {
@@ -44,7 +54,8 @@ android {
             signingConfig = if (releaseSigning?.storeFile != null) releaseSigning else signingConfigs.getByName("debug")
         }
         debug {
-            applicationIdSuffix = ""
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev33"
         }
     }
 
@@ -70,6 +81,7 @@ tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.co
 }
 
 dependencies {
+    implementation(libs.mlkit.text.chinese)
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:database"))
@@ -90,7 +102,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.haze)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.hilt.navigation.compose)
     implementation(libs.hilt.android)

@@ -93,6 +93,7 @@ object ReminderRules {
                     level = if (overdue) ReminderLevel.DANGER else ReminderLevel.INFO,
                     route = "recurring",
                     ruleId = rule.id,
+                    occurrence = rule.nextDate,
                     confirmable = !rule.autoCreate,
                 )
             }

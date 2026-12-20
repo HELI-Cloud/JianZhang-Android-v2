@@ -1,5 +1,13 @@
 package com.jianzhang.feature.lock
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -40,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -78,7 +86,7 @@ fun LockScreen(
 
     if (settings == null) {
         Box(
-            Modifier.fillMaxSize().background(Jz.colors.bg),
+            Modifier.fillMaxSize().mist(),
             contentAlignment = Alignment.Center,
         ) {
             CircularProgressIndicator(color = Jz.colors.accent, strokeWidth = 2.dp)
@@ -92,7 +100,8 @@ fun LockScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Jz.colors.bg)
+            .mist()
+            .statusBarsPadding()
             .imePadding(),
     ) {
         Column(
@@ -103,9 +112,7 @@ fun LockScreen(
         ) {
             if (onBack != null && !gateOnly) {
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
+                    GlassBack(onBack)
                     PageHeader(
                         title = "应用锁",
                         subtitle = if (setup) "为本地账本加一道门" else "密码只保存在本机",
@@ -114,34 +121,14 @@ fun LockScreen(
                 }
                 JzDivider()
             } else {
-                Spacer(Modifier.height(if (gateOnly) 96.dp else 40.dp))
+                Spacer(Modifier.height(if (gateOnly) 20.dp else 40.dp))
             }
 
-            if (gateOnly) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Jz.colors.surface)
-                            .border(1.dp, Jz.colors.lineHard, RoundedCornerShape(20.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = Jz.colors.accent, modifier = Modifier.size(28.dp))
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    Text("简账已锁定", style = MaterialTheme.typography.headlineLarge, color = Jz.colors.ink)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "输入本机密码后查看账目",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Jz.colors.ink2,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(34.dp))
-                }
+            StudioSummary("隐私与安全",if(gateOnly) "解锁简账" else "应用锁","本地验证 · 隐藏最近任务中的账本内容")
+            if(gateOnly) {
+                Text("简账已锁定",Modifier.align(Alignment.CenterHorizontally),style=MaterialTheme.typography.headlineMedium,color=Jz.colors.ink)
+                Spacer(Modifier.height(15.dp))
             }
-
             when {
                 setup -> SetupCard(
                     password = password,
@@ -174,7 +161,7 @@ fun LockScreen(
                 )
             }
 
-            errorText(error)
+            ErrorText(error)
             Spacer(Modifier.height(48.dp))
         }
     }
@@ -275,6 +262,18 @@ private fun UnlockCard(
 ) {
     Column(Modifier.fillMaxWidth()) {
         PasswordField("输入密码", password, onPassword, showPassword, onToggleShow)
+        "123456789 0⌫".chunked(3).forEach { keys ->
+            Row(Modifier.fillMaxWidth().padding(top=9.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                keys.forEach { key ->
+                    if(key==' ') Spacer(Modifier.size(61.dp)) else
+                    Box(Modifier.size(61.dp).clip(AtlasTokens.pill).background(Jz.colors.surface).clickable(enabled=!busy) {
+                        onPassword(if(key=='⌫') password.dropLast(1) else password+key)
+                    },contentAlignment=Alignment.Center) {
+                        Text(key.toString(),color=Jz.colors.ink,fontSize=25.sp)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(18.dp))
         GlassPrimaryButton(if (busy) "正在校验" else "解锁", onUnlock, Modifier.fillMaxWidth(), enabled = !busy)
         Spacer(Modifier.height(14.dp))
@@ -298,7 +297,7 @@ private fun ManageCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(Jz.colors.surface)
+                .background(Jz.colors.surface, AtlasTokens.passportShape)
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -307,7 +306,7 @@ private fun ManageCard(
                 Spacer(Modifier.height(3.dp))
                 Text("每次冷启动都需要密码", style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink3)
             }
-            Text("ON", style = MaterialTheme.typography.labelSmall, color = Jz.colors.income, fontFamily = FontFamily.Monospace)
+            Text("ON", style = MaterialTheme.typography.labelSmall, color = Jz.colors.income, fontFamily = Jz.fontFamily)
         }
         Spacer(Modifier.height(18.dp))
         MetricRow("密码校验", "PBKDF2 · 310,000 次")
@@ -414,7 +413,7 @@ private fun PasswordConfirmDialog(
 }
 
 @Composable
-private fun errorText(error: String?) {
+private fun ErrorText(error: String?) {
     if (error != null) {
         Spacer(Modifier.height(14.dp))
         Text(

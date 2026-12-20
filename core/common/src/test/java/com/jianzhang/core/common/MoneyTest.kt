@@ -4,6 +4,14 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class MoneyTest {
+    @Test fun rejectBrokenGroupingAndExponents() {
+        listOf("1,2","1,23,456","12.3,4","1e12","1e-6","¥￥12").forEach {
+            assertThat(Money.parseToCents(it)).isNull()
+        }
+        assertThat(Money.parseToCents("-.50")).isEqualTo(-50L)
+        assertThat(Money.parseToCents("￥1,234,567.89")).isEqualTo(123456789L)
+    }
+
     @Test
     fun `parse accepts currency symbols grouping and decimal places`() {
         assertThat(Money.parseToCents("1,234.56")).isEqualTo(123456L)

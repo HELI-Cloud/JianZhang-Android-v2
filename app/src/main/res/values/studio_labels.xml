@@ -1,0 +1,10 @@
+<resources>
+    <string name="studio_record">＋记账</string>
+    <string name="studio_smart">识别</string>
+    <string name="studio_ledger">账本</string>
+    <string name="studio_plan">计划</string>
+    <string name="studio_wallet">钱包</string>
+    <string name="studio_stats">洞察</string>
+    <string name="studio_budget">预算</string>
+    <string name="studio_report">报告</string>
+</resources>

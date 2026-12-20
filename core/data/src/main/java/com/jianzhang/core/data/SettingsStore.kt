@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.jianzhang.core.model.AppSettings
+import com.jianzhang.core.model.AppTypeface
 import com.jianzhang.core.model.TxnType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -27,12 +28,15 @@ class SettingsStore(
 ) {
     private object K {
         val migrated = stringPreferencesKey("legacy_migrated")
+        val widgetFigures=booleanPreferencesKey("show_widget_figures")
         val lockEnabled = booleanPreferencesKey("lock_enabled")
         val lockHash = stringPreferencesKey("lock_hash")
         val lockSalt = stringPreferencesKey("lock_salt")
         val theme = stringPreferencesKey("theme")
         val fontScale = floatPreferencesKey("font_scale")
         val simpleMode = booleanPreferencesKey("simple_mode")
+        val effects = androidx.datastore.preferences.core.intPreferencesKey("effects_v3")
+        val reduceTransparency = booleanPreferencesKey("reduce_transparency")
         val lastExpenseCategory = longPreferencesKey("last_expense_category")
         val lastIncomeCategory = longPreferencesKey("last_income_category")
         val lastExpenseAccount = longPreferencesKey("last_expense_account")
@@ -63,14 +67,20 @@ class SettingsStore(
         val lockUntil = longPreferencesKey("lock_until")
     }
 
+    private val preferredDefaultTypeface by lazy {
+        val files = runCatching { context.assets.list(PERSONAL_TYPEFACE_DIRECTORY) }.getOrNull()
+        if (files?.contains(PERSONAL_TYPEFACE_FILENAME) == true) AppTypeface.LOCAL else AppTypeface.SYSTEM
+    }
+
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { p ->
         AppSettings(
             lockEnabled = p[K.lockEnabled] ?: false,
+            showWidgetFigures=p[K.widgetFigures]==true && p[K.lockEnabled]!=true,
             lockHash = p[K.lockHash] ?: "",
             lockSalt = p[K.lockSalt] ?: "",
-            themeMode = p[K.theme] ?: "dark",
+            themeMode = p[K.theme] ?: "system",
             fontScale = p[K.fontScale] ?: 1f,
-            fontFamily = p[K.fontFamily] ?: "default",
+            typeface = AppTypeface.fromPreference(p[K.fontFamily], preferredDefaultTypeface),
             defaultAccountId = p[K.defaultAccount],
             defaultType = runCatching { TxnType.valueOf(p[K.defaultType] ?: "EXPENSE") }.getOrElse { TxnType.EXPENSE },
             rememberLastCategory = p[K.rememberCategory] ?: true,
@@ -96,6 +106,8 @@ class SettingsStore(
             backupReminder = p[K.backupReminder] ?: true,
             lastBackupAtEpochMillis = p[K.lastBackupAt] ?: 0L,
             simpleMode = p[K.simpleMode] ?: false,
+            effects = (p[K.effects] ?: 1).coerceIn(0, 2),
+            reduceTransparency = p[K.reduceTransparency] ?: false,
             lastExpenseCategoryId = p[K.lastExpenseCategory],
             lastIncomeCategoryId = p[K.lastIncomeCategory],
             lastExpenseAccountId = p[K.lastExpenseAccount],
@@ -163,6 +175,7 @@ class SettingsStore(
     suspend fun setLock(enabled: Boolean, hash: String, salt: String) {
         context.settingsDataStore.edit {
             it[K.lockEnabled] = enabled
+            if(enabled) it[K.widgetFigures]=false
             it[K.lockHash] = hash
             it[K.lockSalt] = salt
         }
@@ -196,11 +209,14 @@ class SettingsStore(
 
     suspend fun setTheme(mode: String) = context.settingsDataStore.edit { it[K.theme] = mode }
 
+    suspend fun setEffects(value: Int) = context.settingsDataStore.edit { it[K.effects] = value.coerceIn(0, 2) }
+    suspend fun setReduceTransparency(enabled: Boolean) = context.settingsDataStore.edit { it[K.reduceTransparency] = enabled }
+
     suspend fun setSimpleMode(enabled: Boolean) = context.settingsDataStore.edit { it[K.simpleMode] = enabled }
 
     suspend fun setFontScale(scale: Float) = context.settingsDataStore.edit { it[K.fontScale] = scale.coerceIn(0.85f, 1.3f) }
 
-    suspend fun setFontFamily(family: String) = context.settingsDataStore.edit { it[K.fontFamily] = family }
+    suspend fun setTypeface(typeface: AppTypeface) = context.settingsDataStore.edit { it[K.fontFamily] = typeface.preference }
 
     suspend fun setDefaultAccount(id: Long?) {
         context.settingsDataStore.edit { if (id == null) it.remove(K.defaultAccount) else it[K.defaultAccount] = id }
@@ -245,6 +261,11 @@ class SettingsStore(
 
     suspend fun setAi(endpoint: String, apiKey: String, model: String, temperature: Double, timeout: Int) {
         context.settingsDataStore.edit {
+            if(apiKey.isBlank() && !it[K.aiKey].isNullOrBlank()) {
+                require((it[K.aiEndpoint] ?: AppSettings().aiEndpoint).trimEnd('/')==endpoint.trim().trimEnd('/')) {
+                    "更换接口请重新填写 API Key，避免把旧密钥发送给新服务"
+                }
+            }
             it[K.aiEndpoint] = endpoint.trim()
             it[K.aiKey] = if (apiKey.isBlank()) it[K.aiKey] ?: "" else secretStore.encrypt(apiKey.trim().toByteArray(Charsets.UTF_8), AI_ALIAS)
             it[K.aiModel] = model.trim()
@@ -254,6 +275,9 @@ class SettingsStore(
     }
 
     suspend fun clearAiKey() = context.settingsDataStore.edit { it.remove(K.aiKey) }
+    suspend fun showWidgetFigures(enabled:Boolean) {
+        context.settingsDataStore.edit { it[K.widgetFigures]=enabled && it[K.lockEnabled]!=true }
+    }
     suspend fun setShowSign(show: Boolean) = context.settingsDataStore.edit { it[K.showSign] = show }
     suspend fun setOnboardingCompleted(completed: Boolean) =
         context.settingsDataStore.edit { it[K.onboardingCompleted] = completed }

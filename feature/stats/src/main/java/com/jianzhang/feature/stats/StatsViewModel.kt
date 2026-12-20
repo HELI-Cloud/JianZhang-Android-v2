@@ -23,6 +23,7 @@ import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 enum class StatsRange(val label: String) {
+    WEEK("本周"),
     MONTH("本月"),
     THREE_MONTHS("近 3 月"),
     TWELVE_MONTHS("近 12 月"),
@@ -60,7 +61,7 @@ private data class CoreStats(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class StatsViewModel @Inject constructor(
-    private val repository: LedgerRepository,
+    @com.jianzhang.core.data.ForegroundLedger private val repository: LedgerRepository,
 ) : ViewModel() {
     private val range = MutableStateFlow(StatsRange.MONTH)
     private val tagId = MutableStateFlow<Long?>(null)
@@ -129,6 +130,7 @@ class StatsViewModel @Inject constructor(
     private fun bounds(query: StatsQuery): Pair<LocalDate, LocalDate> {
         val today = LocalDate.now()
         return when (query.range) {
+            StatsRange.WEEK -> today.minusDays(today.dayOfWeek.value.toLong()-1) to today
             StatsRange.MONTH -> YearMonth.from(today).atDay(1) to today
             StatsRange.THREE_MONTHS -> YearMonth.from(today).minusMonths(2).atDay(1) to today
             StatsRange.TWELVE_MONTHS -> YearMonth.from(today).minusMonths(11).atDay(1) to today

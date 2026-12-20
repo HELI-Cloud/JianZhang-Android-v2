@@ -7,6 +7,8 @@ import java.text.DecimalFormatSymbols
 import java.util.Locale
 
 object Money {
+    private val decimalInput = Regex("""[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)""")
+
     private val symbols = DecimalFormatSymbols(Locale.CHINA).apply {
         groupingSeparator = ','
         decimalSeparator = '.'
@@ -56,8 +58,9 @@ object Money {
     }
 
     fun parseToCents(raw: String): Long? {
-        val text = raw.trim().replace(",", "").removePrefix("¥").removePrefix("￥")
-        if (text.isEmpty()) return null
+        val amount = raw.trim().let { if(it.startsWith("¥") || it.startsWith("￥")) it.drop(1) else it }
+        if (amount.length !in 1..64 || !amount.matches(decimalInput)) return null
+        val text = amount.replace(",", "")
         return runCatching {
             BigDecimal(text).setScale(2, RoundingMode.HALF_UP)
                 .movePointRight(2)

@@ -8,6 +8,7 @@ import com.jianzhang.core.data.BootstrapState
 import com.jianzhang.core.data.DatabaseBootstrap
 import com.jianzhang.core.data.LedgerRepository
 import com.jianzhang.core.data.LockSession
+import com.jianzhang.core.data.LocalTypefaceStore
 import com.jianzhang.core.data.SettingsStore
 import com.jianzhang.core.model.Account
 import com.jianzhang.core.model.AppSettings
@@ -31,7 +32,9 @@ class AppViewModel @Inject constructor(
     private val settingsStore: SettingsStore,
     private val bootstrap: DatabaseBootstrap,
     private val repository: LedgerRepository,
+    val books: com.jianzhang.core.data.SeparateBooks,
     lockSession: LockSession,
+    localFonts: LocalTypefaceStore,
 ) : ViewModel() {
     /**
      * Settings are only exposed after bootstrap finishes legacy settings
@@ -68,11 +71,14 @@ class AppViewModel @Inject constructor(
         SharingStarted.WhileSubscribed(5_000),
         emptyList<Account>(),
     )
+    val localTypeface = localFonts.typeface
+
     val onboardingBusy = MutableStateFlow(false)
     val onboardingError = MutableStateFlow<String?>(null)
 
     init {
         bootstrap.start()
+        viewModelScope.launch { localFonts.load() }
         viewModelScope.launch {
             settingsStore.settings.distinctUntilChanged().collect { settings ->
                 runCatching { ReminderScheduler.sync(context, settings) }

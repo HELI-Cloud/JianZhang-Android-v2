@@ -1,0 +1,5 @@
+<resources>
+    <string name="figure_title_preview">简账 · 总账</string>
+    <string name="figure_value_preview">••••</string>
+    <string name="figure_hint_preview">打开简账  ›</string>
+</resources>

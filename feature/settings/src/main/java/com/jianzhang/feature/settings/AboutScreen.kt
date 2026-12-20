@@ -1,5 +1,15 @@
 package com.jianzhang.feature.settings
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,13 +19,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -32,8 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.jianzhang.core.designsystem.AtlasLazyScreen
 import com.jianzhang.core.designsystem.Jz
 import com.jianzhang.core.designsystem.JzDivider
 import com.jianzhang.core.designsystem.PageHeader
@@ -50,17 +58,15 @@ fun AboutScreen(onBack: () -> Unit = {}) {
     val version = info?.versionName ?: "1.0.0"
     val code = if (android.os.Build.VERSION.SDK_INT >= 28) info?.longVersionCode else null
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    AtlasLazyScreen(
+        detail = true, onBack = onBack,
         contentPadding = PaddingValues(bottom = 44.dp),
     ) {
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
-                    PageHeader("关于简账", "本地优先的个人账本", modifier = Modifier.weight(1f))
+                    GlassBack(onBack)
+                    PageHeader("关于简账", subtitle = "本地优先的个人账本", modifier = Modifier.weight(1f))
                 }
                 JzDivider()
             }
@@ -68,40 +74,14 @@ fun AboutScreen(onBack: () -> Unit = {}) {
 
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
-                Spacer(Modifier.height(26.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(56.dp)
-                            .background(Jz.colors.accent, RoundedCornerShape(18.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "简",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Jz.colors.onAccent,
-                        )
-                    }
-                    Spacer(Modifier.width(16.dp))
-                    Column {
-                        Text("简账", style = MaterialTheme.typography.headlineLarge, color = Jz.colors.ink)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "版本 $version" + (code?.let { " · build $it" } ?: ""),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Jz.colors.ink3,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
+                Column(Modifier.fillMaxWidth().padding(vertical=38.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    LedgerBadge()
+                    Spacer(Modifier.height(15.dp))
+                    Text("简账",style=MaterialTheme.typography.headlineLarge,color=Jz.colors.ink)
+                    Text("版本 $version" + (code?.let { " · build $it" } ?: ""),color=Jz.colors.ink2)
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "一个不要求注册、不上传账本、默认把数据留在设备里的记账工具。",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Jz.colors.ink2,
-                )
-
-                SectionTitle("设计原则")
+                GlassGroup {
+                GlassDisclosure("设计原则",Icons.Filled.Brush,CategoryTone.Violet) {
                 Principle(
                     icon = { Icon(Icons.Outlined.Storage, contentDescription = null, tint = Jz.colors.accent) },
                     title = "本地优先",
@@ -109,8 +89,8 @@ fun AboutScreen(onBack: () -> Unit = {}) {
                 )
                 Principle(
                     icon = { Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = Jz.colors.accent) },
-                    title = "AI 是可选能力",
-                    body = "只有在你主动点击分析时，汇总后的账本数据才会发送到你配置的接口。API Key 使用 Android Keystore 加密保存。",
+                    title = "小简分析与隐私",
+                    body = "小简默认只发送问题和近期对话。开启「附带账本汇总」后，发送时还会附带所选时段的收支和预算汇总。API Key 使用 Android Keystore 加密保存。",
                 )
                 Principle(
                     icon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = Jz.colors.accent) },
@@ -118,12 +98,13 @@ fun AboutScreen(onBack: () -> Unit = {}) {
                     body = "锁屏密码只用于解锁界面，不作为数据库口令。忘记密码只能清空数据后重置，这是本地应用的安全边界。",
                 )
 
-                SectionTitle("数据与隐私")
+                }
+                GlassDisclosure("数据与隐私",Icons.Filled.VerifiedUser,CategoryTone.Green) {
                 InfoLine("账本数据库", "SQLCipher · 应用私有目录")
                 InfoLine("加密备份", "v3 · PBKDF2 + AES-256-GCM")
                 InfoLine("兼容导入", "支持 v3 加密备份与 v2 明文备份")
                 InfoLine("CSV 导出", "UTF-8 带 BOM，可用 Excel 打开，不加密")
-                InfoLine("网络请求", "仅 AI 分析与你配置的接口")
+                InfoLine("网络请求", "小简使用自设接口；手动查汇率时向 Frankfurter 发送币种")
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "加密备份需要口令，口令遗失后无法解密。明文备份不加密，把文件发给别人或放到公共目录，等同于交出账本内容。",
@@ -131,7 +112,8 @@ fun AboutScreen(onBack: () -> Unit = {}) {
                     color = Jz.colors.expense,
                 )
 
-                SectionTitle("开源组件")
+                }
+                GlassDisclosure("开源组件",Icons.Filled.Code,CategoryTone.Orange) {
                 LicenseLine("AndroidX / Jetpack Compose", "Apache License 2.0")
                 LicenseLine("Kotlin & Coroutines", "Apache License 2.0")
                 LicenseLine("Room", "Apache License 2.0")
@@ -146,7 +128,8 @@ fun AboutScreen(onBack: () -> Unit = {}) {
                     color = Jz.colors.ink3,
                 )
 
-                SectionTitle("联系与反馈")
+                }
+                GlassDisclosure("联系与反馈",Icons.Filled.Mail,CategoryTone.Blue) {
                 Text(
                     "当前版本不包含账号、广告、统计 SDK 或崩溃上报。遇到问题时，请附上设备型号、系统版本与可复现步骤。",
                     style = MaterialTheme.typography.bodyLarge,
@@ -157,9 +140,10 @@ fun AboutScreen(onBack: () -> Unit = {}) {
                     "LOCAL FIRST · NO ACCOUNT · NO TRACKING",
                     style = MaterialTheme.typography.labelSmall,
                     color = Jz.colors.ink3,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = Jz.fontFamily,
                 )
-                Spacer(Modifier.height(30.dp))
+                }
+                }
             }
         }
     }

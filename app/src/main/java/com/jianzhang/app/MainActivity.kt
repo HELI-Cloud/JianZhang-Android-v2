@@ -11,11 +11,17 @@ import dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             JianZhangRoot()
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        LedgerWidgets.refresh(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -30,7 +36,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val data = intent?.data ?: return
-        if (data.scheme != "jianzhang" || !data.isHierarchical) return
+        if (data.scheme != getString(R.string.open_scheme) || !data.isHierarchical) return
         data.getQueryParameter("target")?.takeIf { it.isNotBlank() }?.let(NavigationRequests::request)
     }
 

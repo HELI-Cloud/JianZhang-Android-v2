@@ -69,7 +69,7 @@ data class PlanningUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PlanningViewModel @Inject constructor(
-    private val repository: LedgerRepository,
+    @com.jianzhang.core.data.ForegroundLedger private val repository: LedgerRepository,
     private val settingsStore: SettingsStore,
 ) : ViewModel() {
     private val month = MutableStateFlow(YearMonth.now())
@@ -133,9 +133,11 @@ class PlanningViewModel @Inject constructor(
     fun nextMonth() { month.value = month.value.plusMonths(1) }
 
     fun saveBudget(categoryId: Long?, amountText: String) {
-        val cents = Money.parseToCents(amountText) ?: 0L
+        val cents = Money.parseToCents(amountText)
+        if(cents == null || cents < 0) { error.value = "预算金额无效"; return }
+        val selectedMonth=month.value
         viewModelScope.launch {
-            runCatching { repository.saveBudget(month.value, categoryId, cents) }
+            runCatching { repository.saveBudget(selectedMonth, categoryId, cents) }
                 .onFailure { error.value = it.message ?: "预算保存失败" }
         }
     }
@@ -213,9 +215,9 @@ class PlanningViewModel @Inject constructor(
         }
     }
 
-    fun confirmRecurring(id: Long) {
+    fun confirmRecurring(id: Long, expected: LocalDate) {
         viewModelScope.launch {
-            runCatching { repository.confirmRecurring(id) }
+            runCatching { repository.confirmRecurring(id,expected) }
                 .onFailure { error.value = it.message ?: "确认失败" }
         }
     }

@@ -111,7 +111,7 @@ object NotificationCenter {
             val id = item.key.hashCode() and 0x7FFFFFFF
             val intent = Intent(context, MainActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
-                data = "jianzhang://open?target=${android.net.Uri.encode(item.route)}".toUri()
+                data = "${context.getString(R.string.open_scheme)}://open?target=${android.net.Uri.encode(item.route)}".toUri()
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             val pending = PendingIntent.getActivity(

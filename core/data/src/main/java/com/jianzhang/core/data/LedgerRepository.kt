@@ -94,15 +94,48 @@ data class NewRecurring(
 
 @Singleton
 class LedgerRepository private constructor(
+    val independent:Boolean,
     private val provider: suspend () -> AppDatabase,
 ) {
-    @Inject constructor(bootstrap: DatabaseBootstrap) : this({ bootstrap.await() })
-    internal constructor(db: AppDatabase) : this({ db })
+    @Inject constructor(bootstrap: DatabaseBootstrap) : this(false,{ bootstrap.await() })
+    internal constructor(db: AppDatabase) : this(false,{ db })
+    internal constructor(db: AppDatabase, separate:Boolean) : this(separate,{ db })
 
     private suspend fun database(): AppDatabase = provider()
 
     private fun <T> fromDb(block: suspend (AppDatabase) -> Flow<T>): Flow<T> = flow {
         emitAll(block(database()))
+    }
+
+    val suite = fromDb { it.metaDao().suite() }.map { rows ->
+        rows.associate { it.key.removePrefix("suite:") to it.value }
+    }
+
+    suspend fun putOption(key: String, value: String?) {
+        require(key.matches(Regex("[a-z]+(:[0-9]+)?")) && key.length <= 64)
+        if(value != null && key.startsWith("receipt:")) {
+            require(value.length <= 880000)
+            val photos = value.split('|', limit = 4)
+            require(photos.size <= 3 && photos.all { it.isNotBlank() && it.length <= 410000 })
+        } else require(value == null || value.length <= if(key.startsWith("card:")) 124000 else 4096)
+        val dao = database().metaDao()
+        if (value == null) dao.remove("suite:$key") else dao.put(AppMetaEntity("suite:$key", value))
+    }
+
+    suspend fun moveBook(ids: Collection<Long>, bookId: Long?) {
+        val db = database()
+        db.withTransaction {
+            if (bookId != null) require(db.tagDao().byId(bookId)?.name?.startsWith("账本·") == true)
+            ids.distinct().forEach { id ->
+                db.metaDao().detachBook(id)
+                if (bookId != null) db.transactionTagDao().insert(TransactionTagEntity(id, bookId))
+            }
+        }
+    }
+
+    suspend fun saveDrafts(inputs: List<NewTransaction>) {
+        require(inputs.size in 1..50)
+        database().withTransaction { inputs.forEach { saveTransaction(null, it) } }
     }
 
     val categories: Flow<List<Category>> = fromDb { it.categoryDao().observeAll() }
@@ -320,15 +353,37 @@ class LedgerRepository private constructor(
 
     suspend fun tagIds(transactionId: Long): List<Long> = database().transactionTagDao().tagIds(transactionId)
 
+    suspend fun receipt(id:Long):String? = database().metaDao().get("suite:receipt:$id")
+
+    // null retains an existing attachment; empty string explicitly detaches it.
+    suspend fun saveWithReceipt(id:Long?, input:NewTransaction, image:String?):Long {
+        val db=database()
+        return db.withTransaction {
+            val saved=saveTransaction(id,input)
+            if(image!=null) putOption("receipt:$saved",image.ifBlank {null})
+            saved
+        }
+    }
+
     suspend fun saveTransaction(id: Long?, input: NewTransaction): Long {
         require(input.amountCents > 0) { "金额必须大于 0" }
         require(input.note.length <= 40) { "备注不能超过 40 字" }
         val db = database()
         return db.withTransaction {
-            val old = id?.let { db.transactionDao().byId(it) }
+            val old = id?.let { requireNotNull(db.transactionDao().byId(it)) { "原流水已不存在" } }
+            require(input.tagIds.distinct().count { db.tagDao().byId(it)?.name?.startsWith("账本·") == true } <= 1) {
+                "每笔流水只能归属一个项目账本"
+            }
+            if (old != null && (old.type != input.type.name || old.amountCents != input.amountCents)) {
+                require(db.metaDao().refundLinks().none {
+                    (it.value == old.id.toString() || it.key == "suite:return:${old.id}") }) { "已有退款或报销关联，请先处理关联记录" }
+            }
             val accountId = input.accountId
                 ?: db.accountDao().firstActiveId()
                 ?: db.accountDao().firstId()
+            if(accountId!=null && accountId!=old?.accountId) {
+                require(db.accountDao().byId(accountId)?.archived==false) { "记账账户已归档或不存在，请重新选择" }
+            }
             val entity = TransactionEntity(
                 id = id ?: 0,
                 type = input.type.name,
@@ -412,31 +467,64 @@ class LedgerRepository private constructor(
         return StatementImportResult(imported = imported, skipped = skipped, malformed = 0)
     }
 
+    // Returns are linked cash inflows, not a second edit of the original expense.
+    suspend fun receiveReturn(expense: Long, amount: Long, repayment: Boolean): Long {
+        val db = database()
+        return db.withTransaction {
+            val source = requireNotNull(transaction(expense))
+            require(source.type == TxnType.EXPENSE && amount > 0)
+            val previous = db.metaDao().refundLinks().filter { it.value == expense.toString() }
+                .sumOf { transaction(it.key.substringAfterLast(':').toLong())?.amountCents ?: 0L }
+            require(amount <= source.amountCents - previous) { "超过原支出" }
+            val label = if (repayment) "报销" else "退款"
+            val id = saveTransaction(null, NewTransaction(TxnType.INCOME, amount, null, source.accountId,
+                "$label #$expense " + source.note.take(12), tagIds = tagIds(expense)))
+            putOption("return:$id", expense.toString())
+            id
+        }
+    }
+
     suspend fun deleteTransactions(ids: Collection<Long>) {
-        if (ids.isNotEmpty()) database().transactionDao().deleteByIds(ids.toList())
+        if (ids.isEmpty()) return
+        val db = database()
+        db.withTransaction {
+            db.metaDao().refundLinks().forEach {
+                val credit = it.key.substringAfterLast(':').toLong()
+                if (credit in ids || it.value.toLongOrNull() in ids) db.metaDao().remove(it.key)
+            }
+            ids.forEach { db.metaDao().remove("suite:receipt:$it") }
+            ids.chunked(900).forEach { db.transactionDao().deleteByIds(it) }
+        }
     }
 
     suspend fun saveCategory(id: Long?, type: TxnType, name: String, icon: String): Long {
         require(name.isNotBlank()) { "分类名称不能为空" }
         val db = database()
-        val old = id?.let { db.categoryDao().byId(it) }
-        val entity = CategoryEntity(
-            id = id ?: 0,
-            type = type.name,
-            name = name.trim(),
-            icon = icon,
-            sort = old?.sort ?: ((db.categoryDao().all().maxOfOrNull { it.sort } ?: 0) + 1),
-            builtin = old?.builtin ?: false,
-        )
-        return if (id == null) db.categoryDao().insert(entity) else {
-            db.categoryDao().update(entity)
-            id
+        return db.withTransaction {
+            val old = id?.let { requireNotNull(db.categoryDao().byId(it)) { "分类已删除" } }
+            require(old==null || old.type==type.name || !db.categoryDao().inUse(old.id)) {
+                "该分类已关联流水、预算或周期规则，不能切换收支类型"
+            }
+            val entity = CategoryEntity(
+                id = id ?: 0,
+                type = type.name,
+                name = name.trim(),
+                icon = icon,
+                sort = old?.sort ?: ((db.categoryDao().all().maxOfOrNull { it.sort } ?: 0) + 1),
+                builtin = old?.builtin ?: false,
+            )
+            if (id == null) db.categoryDao().insert(entity) else {
+                db.categoryDao().update(entity)
+                id
+            }
         }
     }
 
     suspend fun deleteCategory(id: Long) {
         val db = database()
         db.withTransaction {
+            db.budgetDao().removeCategoryBudgets(id)
+            db.recurringDao().clearCategory(id)
             db.transactionDao().clearCategory(id)
             db.categoryDao().byId(id)?.let { db.categoryDao().delete(it) }
         }
@@ -444,66 +532,85 @@ class LedgerRepository private constructor(
 
     suspend fun saveBudget(month: YearMonth, categoryId: Long?, amountCents: Long) {
         val db = database()
-        val existing = if (categoryId == null) db.budgetDao().total(month.toString())
-        else db.budgetDao().category(month.toString(), categoryId)
-        if (amountCents <= 0) {
-            existing?.let { db.budgetDao().delete(it) }
-        } else {
-            db.budgetDao().upsert(
-                BudgetEntity(
-                    id = existing?.id ?: 0,
-                    month = month.toString(),
-                    categoryId = categoryId,
-                    amountCents = amountCents,
-                ),
-            )
+        db.withTransaction {
+            require(amountCents>=0) { "预算金额不能为负数" }
+            if (categoryId!=null && amountCents>0) require(db.categoryDao().byId(categoryId)?.type==TxnType.EXPENSE.name) { "请选择有效的支出分类" }
+            val existing = if (categoryId == null) db.budgetDao().total(month.toString())
+            else db.budgetDao().category(month.toString(), categoryId)
+            if (amountCents <= 0) {
+                existing?.let { db.budgetDao().delete(it) }
+            } else {
+                db.budgetDao().upsert(
+                    BudgetEntity(
+                        id = existing?.id ?: 0,
+                        month = month.toString(),
+                        categoryId = categoryId,
+                        amountCents = amountCents,
+                    ),
+                )
+            }
         }
     }
 
     suspend fun saveAccount(id: Long?, input: NewAccount): Long {
         require(input.name.isNotBlank()) { "账户名称不能为空" }
         val db = database()
-        val old = id?.let { db.accountDao().byId(it) }
-        val storedInitialCents = if (old == null) {
-            input.initialCents
-        } else {
-            // Editing an account sets its displayed current balance. Preserve all
-            // existing ledger activity by shifting only the stored baseline.
-            input.initialCents - db.accountDao().activityCents(old.id)
-        }
-        val entity = AccountEntity(
-            id = id ?: 0,
-            name = input.name.trim(),
-            kind = input.kind.name,
-            icon = input.icon,
-            color = input.color,
-            initialCents = storedInitialCents,
-            sort = old?.sort ?: ((db.accountDao().maxSort() ?: -1) + 1),
-            archived = old?.archived ?: false,
-            createdAt = old?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
-        )
-        return if (id == null) db.accountDao().insert(entity) else {
-            db.accountDao().update(entity)
-            id
+        return db.withTransaction {
+            val old = id?.let { requireNotNull(db.accountDao().byId(it)) { "账户已不存在" } }
+            val storedInitialCents = if (old == null) {
+                input.initialCents
+            } else {
+                // Editing an account sets its displayed current balance. Preserve all
+                // existing ledger activity by shifting only the stored baseline.
+                input.initialCents - db.accountDao().activityCents(old.id)
+            }
+            val entity = AccountEntity(
+                id = id ?: 0,
+                name = input.name.trim(),
+                kind = input.kind.name,
+                icon = input.icon,
+                color = input.color,
+                initialCents = storedInitialCents,
+                sort = old?.sort ?: ((db.accountDao().maxSort() ?: -1) + 1),
+                archived = old?.archived ?: false,
+                createdAt = old?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
+            )
+            if (id == null) db.accountDao().insert(entity) else {
+                db.accountDao().update(entity)
+                id
+            }
         }
     }
 
     suspend fun setAccountArchived(id: Long, archived: Boolean) {
-        database().accountDao().setArchived(id, archived)
+        val db = database()
+        db.withTransaction {
+            if (archived) {
+                require(db.accountDao().all().any { it.id != id && !it.archived }) { "至少保留一个可用账户" }
+                stopSavingsForAccount(id)
+                db.recurringDao().pauseAccount(id)
+            }
+            db.accountDao().setArchived(id, archived)
+        }
+    }
+
+    private suspend fun stopSavingsForAccount(id: Long) {
+        val dao = database().metaDao()
+        dao.savingRules().filter { row ->
+            row.value.split('|').take(2).any { it.toLongOrNull() == id }
+        }.forEach { dao.remove(it.key) }
     }
 
     suspend fun deleteAccount(id: Long) {
         val db = database()
-        val account = db.accountDao().byId(id) ?: return
-        val fallback = db.accountDao().all().firstOrNull { it.id != id && !it.archived }
-            ?: db.accountDao().all().firstOrNull { it.id != id }
-        if (fallback == null) {
-            throw IllegalStateException("至少保留一个账户")
-        }
         db.withTransaction {
+            val account = db.accountDao().byId(id) ?: return@withTransaction
+            val fallback = db.accountDao().all().firstOrNull { it.id != id && !it.archived }
+                ?: error("至少保留一个可用账户")
+            require(!db.transferDao().involves(id)) { "该账户有转账记录，请改为归档以保留转账关系" }
+            stopSavingsForAccount(id)
+            putOption("card:$id", null)
             db.accountDao().reassignTransactions(id, fallback.id)
-            db.accountDao().reassignTransfersFrom(id, fallback.id)
-            db.accountDao().reassignTransfersTo(id, fallback.id)
             db.accountDao().reassignRecurring(id, fallback.id)
             db.accountDao().delete(account)
         }
@@ -516,26 +623,43 @@ class LedgerRepository private constructor(
         require(input.amountCents > 0) { "转账金额必须大于 0" }
         require(input.feeCents >= 0) { "手续费不能为负数" }
         val db = database()
-        val old = id?.let { db.transferDao().byId(it) }
-        val entity = TransferEntity(
-            id = id ?: 0,
-            fromAccountId = input.fromAccountId,
-            toAccountId = input.toAccountId,
-            amountCents = input.amountCents,
-            feeCents = input.feeCents,
-            note = input.note.trim(),
-            date = Dates.iso(input.date),
-            createdAt = old?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
-        )
-        return if (id == null) db.transferDao().insert(entity) else {
-            db.transferDao().update(entity)
-            id
+        return db.withTransaction {
+            require(listOf(input.fromAccountId,input.toAccountId).all { db.accountDao().byId(it)?.archived == false }) {
+                "转账账户已归档或不存在，请重新选择"
+            }
+            val old = id?.let { db.transferDao().byId(it) }
+            if(id!=null) {
+                require(old!=null) { "转账已不存在" }
+                require(db.metaDao().get("suite:deposit:$id")==null) { "自动储蓄转账不能直接修改" }
+            }
+            val entity = TransferEntity(
+                id = id ?: 0,
+                fromAccountId = input.fromAccountId,
+                toAccountId = input.toAccountId,
+                amountCents = input.amountCents,
+                feeCents = input.feeCents,
+                note = input.note.trim(),
+                date = Dates.iso(input.date),
+                createdAt = old?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
+            )
+            if (id == null) db.transferDao().insert(entity) else {
+                db.transferDao().update(entity)
+                id
+            }
         }
     }
 
     suspend fun deleteTransfer(id: Long) {
         val db = database()
-        db.transferDao().byId(id)?.let { db.transferDao().delete(it) }
+        db.withTransaction {
+            val transfer=db.transferDao().byId(id) ?: return@withTransaction
+            db.metaDao().get("suite:deposit:$id")?.toLongOrNull()?.let {goal->
+                val saved=db.metaDao().get("suite:goal:$goal")?.substringAfterLast('|')?.toLongOrNull()
+                if(saved!=null) changeGoal(goal,-minOf(saved,transfer.amountCents))
+                putOption("deposit:$id",null)
+            }
+            db.transferDao().delete(transfer)
+        }
     }
 
     suspend fun saveTag(id: Long?, name: String, color: String): Long {
@@ -564,16 +688,33 @@ class LedgerRepository private constructor(
 
     suspend fun bulkSetCategory(ids: List<Long>, categoryId: Long?) {
         if (ids.isEmpty()) return
-        database().transactionDao().bulkSetCategory(ids, categoryId)
+        val db=database()
+        db.withTransaction {
+            val category=categoryId?.let { requireNotNull(db.categoryDao().byId(it)) { "分类已删除" } }
+            ids.distinct().chunked(900).forEach { batch ->
+                require(category==null || db.transactionDao().countMatchingType(batch,category.type)==batch.size) {
+                    "所选流水与分类的收支类型不一致，请分开选择收入与支出"
+                }
+                db.transactionDao().bulkSetCategory(batch,categoryId)
+            }
+        }
     }
 
     suspend fun bulkSetAccount(ids: List<Long>, accountId: Long?) {
         if (ids.isEmpty()) return
-        database().transactionDao().bulkSetAccount(ids, accountId)
+        val db=database()
+        db.withTransaction {
+            if(accountId!=null) require(db.accountDao().byId(accountId)?.archived==false) { "账户已归档或不存在" }
+            ids.chunked(900).forEach { db.transactionDao().bulkSetAccount(it,accountId) }
+        }
     }
 
     suspend fun bulkAddTag(ids: List<Long>, tagId: Long) {
         if (ids.isEmpty()) return
+        if (database().tagDao().byId(tagId)?.name?.startsWith("账本·") == true) {
+            moveBook(ids, tagId)
+            return
+        }
         database().transactionTagDao().insertAll(ids.map { TransactionTagEntity(it, tagId) })
     }
 
@@ -583,55 +724,135 @@ class LedgerRepository private constructor(
             "结束日期不能早于起始日期"
         }
         val db = database()
-        val interval = input.intervalCount.coerceAtLeast(1)
-        val existing = id?.let { db.recurringDao().byId(it) }
-        val scheduleUnchanged = existing != null &&
-            Dates.normalizeFrequency(existing.frequency) == input.frequency.name &&
-            existing.intervalCount == interval &&
-            existing.startDate == Dates.iso(input.startDate)
-        val next = when {
-            existing == null -> input.startDate
-            scheduleUnchanged -> Dates.parse(existing.nextDate)
-            else -> Dates.firstOccurrenceOnOrAfter(
-                anchor = input.startDate,
-                target = Dates.today(),
+        return db.withTransaction {
+            val interval = input.intervalCount.coerceAtLeast(1)
+            val existing = id?.let { requireNotNull(db.recurringDao().byId(it)) { "周期规则已不存在" } }
+            input.accountId?.let { require(db.accountDao().byId(it)?.archived==false) { "请重新选择可用账户" } }
+            input.categoryId?.let { require(db.categoryDao().byId(it)?.type==input.type.name) { "请重新选择分类" } }
+            val scheduleUnchanged = existing != null &&
+                Dates.normalizeFrequency(existing.frequency) == input.frequency.name &&
+                existing.intervalCount == interval &&
+                existing.startDate == Dates.iso(input.startDate)
+            val next = when {
+                existing == null -> input.startDate
+                scheduleUnchanged -> Dates.parse(existing.nextDate)
+                else -> Dates.firstOccurrenceOnOrAfter(
+                    anchor = input.startDate,
+                    target = Dates.today(),
+                    frequency = input.frequency.name,
+                    interval = interval,
+                )
+            }
+            val expired = input.endDate != null && next.isAfter(input.endDate)
+            val entity = RecurringRuleEntity(
+                id = id ?: 0,
+                type = input.type.name,
+                amountCents = input.amountCents,
+                categoryId = input.categoryId,
+                accountId = input.accountId,
+                note = input.note.trim(),
                 frequency = input.frequency.name,
-                interval = interval,
+                intervalCount = interval,
+                weekday = input.weekday,
+                dayOfMonth = input.dayOfMonth,
+                monthOfYear = input.monthOfYear,
+                startDate = Dates.iso(input.startDate),
+                endDate = input.endDate?.let(Dates::iso),
+                nextDate = Dates.iso(next),
+                autoCreate = input.autoCreate,
+                enabled = input.enabled && !expired,
+                createdAt = existing?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
             )
-        }
-        val expired = input.endDate != null && next.isAfter(input.endDate)
-        val entity = RecurringRuleEntity(
-            id = id ?: 0,
-            type = input.type.name,
-            amountCents = input.amountCents,
-            categoryId = input.categoryId,
-            accountId = input.accountId,
-            note = input.note.trim(),
-            frequency = input.frequency.name,
-            intervalCount = interval,
-            weekday = input.weekday,
-            dayOfMonth = input.dayOfMonth,
-            monthOfYear = input.monthOfYear,
-            startDate = Dates.iso(input.startDate),
-            endDate = input.endDate?.let(Dates::iso),
-            nextDate = Dates.iso(next),
-            autoCreate = input.autoCreate,
-            enabled = input.enabled && !expired,
-            createdAt = existing?.createdAt?.takeIf { it.isNotBlank() } ?: Instant.now().toString(),
-        )
-        return if (id == null) db.recurringDao().upsert(entity) else {
-            db.recurringDao().update(entity)
-            id
+            if (id == null) db.recurringDao().upsert(entity) else {
+                db.recurringDao().update(entity)
+                id
+            }
         }
     }
 
     suspend fun setRecurringEnabled(rule: RecurringRule, enabled: Boolean) {
-        database().recurringDao().setEnabled(rule.id, enabled)
+        val db=database()
+        db.withTransaction {
+            val current=requireNotNull(db.recurringDao().byId(rule.id)) { "规则已删除" }
+            if(enabled) {
+                current.accountId?.let { require(db.accountDao().byId(it)?.archived==false) { "请先编辑规则，选择可用账户" } }
+                require(current.endDate==null || current.nextDate<=current.endDate.orEmpty()) { "周期已结束，请修改结束日期" }
+            }
+            db.recurringDao().setEnabled(rule.id, enabled)
+        }
     }
 
     suspend fun deleteRecurring(id: Long) {
         val db = database()
         db.recurringDao().byId(id)?.let { db.recurringDao().delete(it) }
+    }
+
+    suspend fun editGoal(id:Long,name:String,target:Long) {
+        val db=database()
+        require(name.trim().length in 1..32 && '|' !in name && target in 1..99999999999L)
+        db.withTransaction {
+            val progress=requireNotNull(db.metaDao().get("suite:goal:$id")).substringAfterLast('|').toLong()
+            putOption("goal:$id","${name.trim()}|$target|$progress")
+        }
+    }
+
+    suspend fun removeGoal(id:Long) {
+        val db=database()
+        db.withTransaction {
+            db.metaDao().detachGoal(id.toString())
+            for (key in listOf("goal","posted","saving")) putOption("$key:$id",null)
+        }
+    }
+
+    suspend fun configureSaving(goal:Long,from:Long,to:Long,cents:Long,day:Int) {
+        require(from!=to && cents in 1..99999999999L && day in 1..31)
+        val db=database()
+        db.withTransaction {
+            require(db.metaDao().get("suite:goal:$goal")!=null)
+            require(listOf(from,to).all{db.accountDao().byId(it)?.archived==false})
+            putOption("saving:$goal","$from|$to|$cents|$day")
+        }
+    }
+
+    suspend fun changeGoal(goal:Long,delta:Long) {
+        val db=database()
+        db.withTransaction {
+            val parts=requireNotNull(db.metaDao().get("suite:goal:$goal")).split('|')
+            val next=Math.addExact(parts[2].toLong(),delta)
+            require(next in 0..99999999999L)
+            putOption("goal:$goal","${parts[0]}|${parts[1]}|$next")
+        }
+    }
+
+    // Local book entries only. A missed check may run later in the same month, never twice.
+    suspend fun runSavings(today:LocalDate=LocalDate.now()):Int {
+        val db=database()
+        return db.withTransaction {
+            var count=0
+            val month=YearMonth.from(today).toString()
+            for(row in db.metaDao().savingRules()) {
+                val id=row.key.substringAfterLast(':').toLongOrNull() ?: continue
+                val rule=row.value.split('|').mapNotNull {it.toLongOrNull()}
+                if(rule.size!=4 || rule[0]==rule[1] || rule[2] !in 1..99999999999L ||
+                    rule[3] !in 1L..31L || today.dayOfMonth<minOf(rule[3].toInt(),today.lengthOfMonth())) continue
+                if(db.metaDao().get("suite:posted:$id").orEmpty()>=month) continue
+                val parts=db.metaDao().get("suite:goal:$id")?.split('|') ?: continue
+                val target=parts.getOrNull(1)?.toLongOrNull() ?: continue
+                val current=parts.getOrNull(2)?.toLongOrNull() ?: continue
+                if(current !in 0..99999999999L || target !in 1..99999999999L) continue
+                val amount=minOf(rule[2],target-current)
+                if(amount<=0) continue
+                val source=db.accountDao().byId(rule[0]) ?: continue
+                if(source.archived || db.accountDao().byId(rule[1])?.archived!=false ||
+                    source.initialCents+db.accountDao().activityCents(source.id)<amount) continue
+                val transfer=saveTransfer(NewTransfer(rule[0],rule[1],amount,note="目标储蓄 · "+parts.first().take(22),date=today))
+                changeGoal(id,amount)
+                putOption("posted:$id",month)
+                putOption("deposit:$transfer",id.toString())
+                count++
+            }
+            count
+        }
     }
 
     suspend fun runRecurring(today: LocalDate = LocalDate.now(), autoOnly: Boolean = true): Int {
@@ -642,79 +863,47 @@ class LedgerRepository private constructor(
             while (guard++ < 500) {
                 val due = db.recurringDao().due(Dates.iso(today))
                 val rule = due.firstOrNull { !autoOnly || it.autoCreate } ?: break
-                val end = rule.endDate?.let(Dates::parse)
-                if (end != null && Dates.parse(rule.nextDate).isAfter(end)) {
-                    db.recurringDao().update(rule.copy(enabled = false))
-                    continue
-                }
-                val next = Dates.nextAfter(
-                    anchor = Dates.parse(rule.startDate),
-                    after = Dates.parse(rule.nextDate),
-                    frequency = rule.frequency,
-                    interval = rule.intervalCount,
-                )
-                val expired = end != null && next.isAfter(end)
-                val inserted = db.transactionDao().insertIgnore(
-                    TransactionEntity(
-                        type = rule.type,
-                        amountCents = rule.amountCents,
-                        categoryId = rule.categoryId,
-                        accountId = rule.accountId,
-                        note = rule.note,
-                        date = rule.nextDate,
-                        createdAt = Instant.now().toString(),
-                        recurringId = rule.id,
-                    ),
-                )
-                if (inserted != -1L) created++
-                db.recurringDao().update(
-                    rule.copy(
-                        nextDate = Dates.iso(next),
-                        enabled = if (expired) false else rule.enabled,
-                    ),
-                )
+                if(postOccurrence(db,rule)?.let { it > 0 } == true) created++
             }
             created
         }
     }
 
-    suspend fun confirmRecurring(ruleId: Long): Long {
-        val db = database()
-        val rule = db.recurringDao().byId(ruleId) ?: throw IllegalArgumentException("周期规则不存在")
-        val end = rule.endDate?.let(Dates::parse)
-        if (end != null && Dates.parse(rule.nextDate).isAfter(end)) {
-            db.recurringDao().update(rule.copy(enabled = false))
-            throw IllegalStateException("周期规则已结束，请检查结束日期")
+    // Called only inside a Room transaction: writing the entry and advancing the
+    // schedule must commit together, even if a background worker is also due.
+    private suspend fun postOccurrence(db:AppDatabase,rule:RecurringRuleEntity):Long? {
+        val scheduled=Dates.parse(rule.nextDate)
+        val end=rule.endDate?.let(Dates::parse)
+        if ((end!=null && scheduled>end) ||
+            (rule.accountId!=null && db.accountDao().byId(requireNotNull(rule.accountId))?.archived!=false)) {
+            db.recurringDao().update(rule.copy(enabled=false))
+            return null
         }
-        val categoryId = rule.categoryId
-            ?: db.categoryDao().findId(rule.type, "其他")
-            ?: throw IllegalArgumentException("请先选择分类")
-        val accountId = rule.accountId ?: db.accountDao().firstActiveId() ?: db.accountDao().firstId()
-        val id = db.transactionDao().insertIgnore(
+        val next=Dates.nextAfter(Dates.parse(rule.startDate),scheduled,rule.frequency,rule.intervalCount)
+        check(next>scheduled) { "周期规则日期无法推进" }
+        val category=rule.categoryId?.let { db.categoryDao().byId(it) }?.takeIf { it.type==rule.type }?.id
+        val id=db.transactionDao().insertIgnore(
             TransactionEntity(
-                type = rule.type,
-                amountCents = rule.amountCents,
-                categoryId = categoryId,
-                accountId = accountId,
-                note = rule.note,
-                date = rule.nextDate,
-                createdAt = Instant.now().toString(),
-                recurringId = rule.id,
-            ),
+                type=rule.type, amountCents=rule.amountCents, categoryId=category,
+                accountId=rule.accountId, note=rule.note, date=rule.nextDate,
+                createdAt=Instant.now().toString(), recurringId=rule.id,
+            )
         )
-        val next = Dates.nextAfter(
-            anchor = Dates.parse(rule.startDate),
-            after = Dates.parse(rule.nextDate),
-            frequency = rule.frequency,
-            interval = rule.intervalCount,
-        )
-        val expired = end != null && next.isAfter(end)
-        db.recurringDao().update(
-            rule.copy(
-                nextDate = Dates.iso(next),
-                enabled = if (expired) false else rule.enabled,
-            ),
-        )
+        db.recurringDao().update(rule.copy(
+            categoryId=category,nextDate=Dates.iso(next),enabled=end==null || next<=end,
+        ))
+        return id
+    }
+
+    suspend fun confirmRecurring(ruleId:Long, expected:LocalDate?=null):Long {
+        val db=database()
+        val id=db.withTransaction {
+            val rule=requireNotNull(db.recurringDao().byId(ruleId)) { "周期规则不存在" }
+            require(rule.enabled) { "周期规则已暂停" }
+            require(expected==null || Dates.iso(expected)==rule.nextDate) { "该期已处理或日期已变更，请刷新" }
+            postOccurrence(db,rule)
+        } ?: error("规则已到期或账户不可用，已暂停")
+        check(id>0) { "该期已入账" }
         return id
     }
 
@@ -902,11 +1091,18 @@ class LedgerRepository private constructor(
 
     suspend fun buildBackupJson(): String {
         val db = database()
+        return db.withTransaction { buildSnapshot(db) }
+    }
+
+    private suspend fun buildSnapshot(db: AppDatabase): String {
         val root = JSONObject()
         root.put("format", "jianzhang-backup")
         root.put("version", 2)
         root.put("exportedAt", Instant.now().toString())
 
+        root.put("suite", JSONObject().apply {
+            db.metaDao().snapshot().forEach { put(it.key.removePrefix("suite:"), it.value) }
+        })
         root.put("categories", JSONArray().apply {
             db.categoryDao().all().forEach { item ->
                 put(JSONObject().apply {
@@ -1021,6 +1217,8 @@ class LedgerRepository private constructor(
     suspend fun buildEncryptedBackup(password: String): String =
         BackupCrypto.encrypt(buildBackupJson(), password)
 
+    private fun savedId(key: String) = key.substringAfterLast(':').toLong()
+
     suspend fun importBackup(
         raw: String,
         replace: Boolean,
@@ -1102,6 +1300,13 @@ class LedgerRepository private constructor(
 
         db.withTransaction {
             if (replace) {
+                db.metaDao().clearSuite()
+                root.optJSONObject("suite")?.let { options ->
+                    options.keys().forEach { key ->
+                        // A restored backup must never silently arm a new transfer rule.
+                        if(!key.startsWith("saving:")) putOption(key, options.getString(key))
+                    }
+                }
                 db.transactionTagDao().clear()
                 db.transferDao().clear()
                 db.recurringDao().clear()
@@ -1342,6 +1547,8 @@ class LedgerRepository private constructor(
                     val oldTag = jsonLong(obj, "tag_id") ?: continue
                     val txId = txMap[oldTx] ?: continue
                     val tagId = tagMap[oldTag] ?: continue
+                    if (db.tagDao().byId(tagId)?.name?.startsWith("账本·") == true &&
+                        tagIds(txId).any { db.tagDao().byId(it)?.name?.startsWith("账本·") == true }) continue
                     db.transactionTagDao().insertAll(listOf(TransactionTagEntity(txId, tagId)))
                 }
 
@@ -1379,6 +1586,33 @@ class LedgerRepository private constructor(
                         BudgetEntity(month = month, categoryId = categoryId, amountCents = amount),
                     )
                     budgetCount++
+                }
+                // Merged rows may have different local ids; never attach a return to an unrelated expense.
+                root.optJSONObject("suite")?.let { saved ->
+                    saved.keys().forEach { key ->
+                        if(key.startsWith("receipt:")) {
+                            val dest=txMap[savedId(key)] ?: return@forEach
+                            if(receipt(dest)==null) putOption("receipt:$dest",saved.getString(key))
+                        }
+                        if (key.startsWith("return:")) {
+                            val credit = txMap[savedId(key)] ?: return@forEach
+                            val source = txMap[saved.getString(key).toLong()] ?: return@forEach
+                            val previous = db.metaDao().get("suite:return:$credit")
+                            require(previous == null || previous == source.toString())
+                            putOption("return:$credit", source.toString())
+                        }
+                    }
+                }
+            }
+            val linksByExpense = db.metaDao().refundLinks().groupBy { it.value }
+            linksByExpense.forEach { (id, linked) ->
+                val expense = requireNotNull(db.transactionDao().byId(id.toLong()))
+                require(expense.type == "EXPENSE")
+                var available = expense.amountCents
+                linked.forEach { link ->
+                    val income = requireNotNull(db.transactionDao().byId(savedId(link.key)))
+                    require(income.type == "INCOME" && income.amountCents in 1..available)
+                    available -= income.amountCents
                 }
             }
         }

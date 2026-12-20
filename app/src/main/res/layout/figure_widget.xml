@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/figure_body" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:padding="12dp" android:background="@drawable/studio_bg">
+    <TextView android:id="@+id/figure_title" android:text="@string/figure_title_preview" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:textSize="13sp"/>
+    <TextView android:id="@+id/figure_value" android:text="@string/figure_value_preview" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:textSize="20sp"/>
+    <TextView android:id="@+id/figure_hint" android:text="@string/figure_hint_preview" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:textSize="11sp"/>
+</LinearLayout>

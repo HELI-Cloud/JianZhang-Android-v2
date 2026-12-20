@@ -1,5 +1,15 @@
 package com.jianzhang.feature.planning
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -10,14 +20,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
@@ -44,6 +52,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jianzhang.core.common.Dates
 import com.jianzhang.core.common.Money
+import com.jianzhang.core.designsystem.AtlasLazyScreen
 import com.jianzhang.core.designsystem.AmountText
 import com.jianzhang.core.designsystem.EmptyState
 import com.jianzhang.core.designsystem.GlassPrimaryButton
@@ -83,16 +92,14 @@ fun RecurringScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    AtlasLazyScreen(
+        detail = true, onBack = onBack,
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
+                    GlassBack(onBack)
                     PageHeader(
                         title = "周期记账",
                         subtitle = "固定收支按时落到账本",
@@ -104,6 +111,10 @@ fun RecurringScreen(
                         },
                     )
                 }
+                val today=java.time.LocalDate.now()
+                val due=remember(state.recurring,today){com.jianzhang.core.data.upcoming(state.recurring,today,today.plusDays(29))}
+                StudioSummary("未来 30 天 · ${due.size} 次固定扣款","¥"+com.jianzhang.core.common.Money.format(due.sumOf {it.rule.amountCents}),
+                    due.firstOrNull()?.let { "下次 ${it.date} · "+it.rule.note.ifBlank {"周期支出"} } ?: "没有即将扣款的规则")
                 JzDivider()
             }
         }
@@ -117,15 +128,19 @@ fun RecurringScreen(
                 )
             }
         } else {
-            items(state.recurring.size) { index ->
-                val rule = state.recurring[index]
+            listOf(true,false).forEach { enabled ->
+              val rules=state.recurring.filter { it.enabled==enabled }
+              if(rules.isNotEmpty()) item { SectionTitle(if(enabled) "启用中" else "已暂停",modifier=Modifier.padding(horizontal=16.dp)) }
+              items(rules.size) { index ->
+                val rule = rules[index]
                 RecurringRow(
                     rule = rule,
                     onToggle = { viewModel.toggleRecurring(rule) },
-                    onConfirm = { viewModel.confirmRecurring(rule.id) },
+                    onConfirm = { viewModel.confirmRecurring(rule.id,rule.nextDate) },
                     onEdit = { editingRule = rule },
                     onDelete = { viewModel.deleteRecurring(rule.id) },
                 )
+              }
             }
         }
         item {
@@ -180,9 +195,11 @@ private fun RecurringRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = Jz.space.page, vertical = 14.dp),
+        Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=2.dp).background(Jz.colors.surface,AtlasTokens.cardShape).padding(start=10.dp,top=9.dp,bottom=9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        GlassSymbol(if(rule.type==TxnType.INCOME) Icons.Filled.Work else Icons.Filled.EventRepeat,if(rule.type==TxnType.INCOME) Jz.colors.income else Jz.colors.accent,34.dp)
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -206,7 +223,7 @@ private fun RecurringRow(
         }
         AmountText(cents = rule.amountCents, type = rule.type, showSign = true)
         Spacer(Modifier.width(6.dp))
-        Switch(checked = rule.enabled, onCheckedChange = { onToggle() })
+        Switch(colors=SwitchDefaults.colors(checkedTrackColor=Color(0xFF30BF61)),checked = rule.enabled, onCheckedChange = { onToggle() })
         Box {
             IconButton(onClick = { menu = true }) {
                 Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = Jz.colors.ink3)
@@ -217,7 +234,8 @@ private fun RecurringRow(
                     onClick = { menu = false; onEdit() },
                 )
                 DropdownMenuItem(
-                    text = { Text("立即确认入账") },
+                    enabled = rule.enabled,
+                    text = { Text("确认 ${rule.nextDate} 入账") },
                     onClick = { menu = false; onConfirm() },
                 )
                 DropdownMenuItem(
@@ -267,7 +285,7 @@ private fun RecurringEditorDialog(
     var categoryId by remember(key) {
         mutableStateOf(rule?.categoryId ?: defaultCategoryId(rule?.type ?: TxnType.EXPENSE))
     }
-    var accountId by remember(key) { mutableStateOf(rule?.accountId ?: accounts.firstOrNull()?.id) }
+    var accountId by remember(key) { mutableStateOf(if(rule==null) accounts.firstOrNull()?.id else rule.accountId) }
     var accountTouched by remember(key) { mutableStateOf(false) }
     var auto by remember(key) { mutableStateOf(rule?.autoCreate ?: true) }
     var enabled by remember(key) { mutableStateOf(rule?.enabled ?: true) }
@@ -293,7 +311,7 @@ private fun RecurringEditorDialog(
 
     val options = categories.filter { it.type == type }
     val selectedName = options.firstOrNull { it.id == categoryId }?.name ?: "请选择分类"
-    val selectedAccountName = accounts.firstOrNull { it.id == accountId }?.name ?: "不关联账户"
+    val selectedAccountName = accounts.firstOrNull { it.id == accountId }?.name ?: if(accountId==null) "不关联账户" else "原账户已不可用，请重新选择"
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -437,6 +455,7 @@ private fun RecurringEditorDialog(
                         endDate.isNotBlank() && parsedEnd == null -> endDateError = true
                         parsedEnd != null && parsedEnd.isBefore(parsedStart) ->
                             saveError = "结束日期不能早于起始日期"
+                        accountId!=null && accounts.none { it.id==accountId } -> saveError="请重新选择账户"
                         categoryId == null -> saveError = "请选择分类"
                         else -> onSave(
                             type,

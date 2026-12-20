@@ -8,12 +8,15 @@ import com.jianzhang.core.data.BackupPasswordRequiredException
 import com.jianzhang.core.data.BillStatementParser
 import com.jianzhang.core.data.LedgerRepository
 import com.jianzhang.core.data.SettingsStore
+import com.jianzhang.core.data.LocalTypefaceStore
+import com.jianzhang.core.model.AppTypeface
 import com.jianzhang.core.model.Account
 import com.jianzhang.core.model.AppSettings
 import com.jianzhang.core.model.Category
 import com.jianzhang.core.model.TxnType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +46,7 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: LedgerRepository,
     private val settingsStore: SettingsStore,
+    private val localFonts: LocalTypefaceStore,
 ) : ViewModel() {
     val message = MutableStateFlow<String?>(null)
     val error = MutableStateFlow<String?>(null)
@@ -59,12 +63,66 @@ class SettingsViewModel @Inject constructor(
         SettingsUiState(settings, accounts, categories, false)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
+    val localTypeface = localFonts.typeface
+    val importingFont = MutableStateFlow(false)
+    val fontFeedback = MutableStateFlow<String?>(null)
+
+    fun setTypeface(typeface: AppTypeface) {
+        if (importingFont.value || (typeface == AppTypeface.LOCAL && localTypeface.value == null)) return
+        viewModelScope.launch {
+            try {
+                settingsStore.setTypeface(typeface)
+                fontFeedback.value = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fontFeedback.value = "无法保存字体设置，请重试。"
+            }
+        }
+    }
+
+    fun importFont(uri: Uri) {
+        if (importingFont.value) return
+        importingFont.value = true
+        fontFeedback.value = null
+        viewModelScope.launch {
+            val imported = try {
+                localFonts.importFont(uri)
+                true
+            } catch (e: CancellationException) {
+                importingFont.value = false
+                throw e
+            } catch (e: IllegalArgumentException) {
+                fontFeedback.value = e.message ?: "所选字体无效，现有字体未更改。"
+                false
+            } catch (_: Exception) {
+                fontFeedback.value = "无法导入字体，现有字体未更改。请检查文件是否可读和手机存储空间。"
+                false
+            }
+            try {
+                if (imported) {
+                    settingsStore.setTypeface(AppTypeface.LOCAL)
+                    fontFeedback.value = "已导入并启用本地字体。"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fontFeedback.value = "字体已导入，但未能自动启用。请手动选择「本地字体」。"
+            } finally {
+                importingFont.value = false
+            }
+        }
+    }
+
     fun setTheme(mode: String) = run { viewModelScope.launch { settingsStore.setTheme(mode) } }
+    fun setEffects(value: Int) = run { viewModelScope.launch { settingsStore.setEffects(value) } }
+    fun setReduceTransparency(enabled: Boolean) = run { viewModelScope.launch { settingsStore.setReduceTransparency(enabled) } }
     fun setSimpleMode(enabled: Boolean) = run { viewModelScope.launch { settingsStore.setSimpleMode(enabled) } }
     fun setFontScale(scale: Float) = run { viewModelScope.launch { settingsStore.setFontScale(scale) } }
     fun setDefaultType(type: TxnType) = run { viewModelScope.launch { settingsStore.setDefaultType(type) } }
     fun setDefaultAccount(id: Long?) = run { viewModelScope.launch { settingsStore.setDefaultAccount(id) } }
     fun setRememberCategory(value: Boolean) = run { viewModelScope.launch { settingsStore.setRememberCategory(value) } }
+    fun widgetFigures(on:Boolean){viewModelScope.launch {settingsStore.showWidgetFigures(on)}}
     fun setShowSign(value: Boolean) = run { viewModelScope.launch { settingsStore.setShowSign(value) } }
 
     fun saveCategory(id: Long?, type: TxnType, name: String, icon: String) {
@@ -86,7 +144,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun saveAi(endpoint: String, apiKey: String, model: String, temperature: String, timeout: String) {
+    fun saveAi(endpoint: String, apiKey: String, model: String, temperature: String, timeout: String, saved: () -> Unit) {
         val parsedTemperature = temperature.toDoubleOrNull()
         val temp = if (parsedTemperature != null && parsedTemperature.isFinite()) {
             parsedTemperature.coerceIn(0.0, 1.5)
@@ -98,14 +156,16 @@ class SettingsViewModel @Inject constructor(
             error.value = "接口地址与模型名称不能为空"
             return
         }
-        if (!endpoint.trim().startsWith("http://") && !endpoint.trim().startsWith("https://")) {
-            error.value = "接口地址必须以 http:// 或 https:// 开头"
+        try {
+            com.jianzhang.core.common.ChatEndpoint.normalize(endpoint)
+        } catch (e: IllegalArgumentException) {
+            error.value = e.message
             return
         }
         viewModelScope.launch {
             runCatching { settingsStore.setAi(endpoint, apiKey, model, temp, seconds) }
-                .onSuccess { message.value = "AI 配置已保存" }
-                .onFailure { error.value = it.message ?: "AI 配置保存失败" }
+                .onSuccess { saved(); message.value = "小简配置已保存" }
+                .onFailure { error.value = it.message ?: "小简配置保存失败" }
         }
     }
 

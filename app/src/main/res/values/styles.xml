@@ -1,10 +1,11 @@
 <resources>
     <style name="Theme.JianZhang" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#121316</item>
-        <item name="android:navigationBarColor">#121316</item>
+        <item name="android:windowLightStatusBar">@bool/jz_light_system_bars</item>
+        <item name="android:statusBarColor">@color/jz_window_background</item>
+        <item name="android:navigationBarColor">@color/jz_window_background</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/jz_window_background</item>
         <item name="android:windowNoTitle">true</item>
     </style>
 </resources>

@@ -37,10 +37,11 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         const val NAME = "jianzhang-v4.db"
 
-        fun build(context: Context, passphrase: ByteArray): AppDatabase {
+        fun build(context: Context, passphrase: ByteArray, book: java.util.UUID? = null): AppDatabase {
+            val file = if (book == null) NAME else "book-$book.db"
             loadSqlCipher()
             val factory = SupportOpenHelperFactory(passphrase)
-            return Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
+            return Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, file)
                 .openHelperFactory(factory)
                 .setJournalMode(JournalMode.TRUNCATE)
                 .build()

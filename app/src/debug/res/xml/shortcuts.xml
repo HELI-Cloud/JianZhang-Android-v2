@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_expense"
+        android:enabled="true"
+        android:icon="@drawable/ic_quick_expense_shortcut"
+        android:shortcutShortLabel="@string/quick_expense_short"
+        android:shortcutLongLabel="@string/quick_expense_long">
+        <intent
+            android:action="com.jianzhang.app.action.QUICK_EXPENSE"
+            android:targetPackage="com.jianzhang.app.dev"
+            android:targetClass="com.jianzhang.app.MainActivity" />
+    </shortcut>
+</shortcuts>

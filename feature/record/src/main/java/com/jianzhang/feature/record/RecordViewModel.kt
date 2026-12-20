@@ -26,6 +26,8 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 data class RecordUiState(
+    val attaching:Boolean = false,
+    val attachment:String? = null,
     val editing: Boolean = false,
     val quickExpense: Boolean = false,
     val ready: Boolean = false,
@@ -44,18 +46,19 @@ data class RecordUiState(
 ) {
     val amountCents: Long get() = Money.parseToCents(amountText) ?: 0L
     val visibleCategories: List<Category> get() = categories.filter { it.type == type }
-    val canSave: Boolean get() = amountCents > 0 && ready && !saving &&
+    val canSave: Boolean get() = amountCents > 0 && ready && !saving && !attaching &&
         (!quickExpense || accounts.any { !it.archived && it.id == accountId })
 }
 
 sealed interface RecordEvent {
+    data object Continued : RecordEvent
     data class Saved(val id: Long) : RecordEvent
     data class Failed(val message: String) : RecordEvent
 }
 
 @HiltViewModel
 class RecordViewModel @Inject constructor(
-    private val repository: LedgerRepository,
+    @com.jianzhang.core.data.ForegroundLedger private val repository: LedgerRepository,
     private val settingsStore: SettingsStore,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
@@ -63,6 +66,8 @@ class RecordViewModel @Inject constructor(
     private val _state = MutableStateFlow(
         RecordUiState(
             editing = editId != null,
+            date = savedStateHandle.get<String>("dayIso")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: LocalDate.now(),
             quickExpense = editId == null && savedStateHandle.get<Boolean>("quickExpense") == true,
             type = runCatching { TxnType.valueOf(savedStateHandle.get<String>("type") ?: "EXPENSE") }
                 .getOrElse { TxnType.EXPENSE },
@@ -111,16 +116,21 @@ class RecordViewModel @Inject constructor(
                     ready = true,
                 )
             } else {
-                val settings = settingsStore.snapshot()
+                val settings = if(repository.independent) com.jianzhang.core.model.AppSettings() else settingsStore.snapshot()
                 val categories = repository.categories.first()
                 val accounts = repository.accounts.first()
+                val source = savedStateHandle.get<Long>("repeatId")?.let { repository.transaction(it) }
                 val current = _state.value
                 val defaults = resolveRecordDefaults(settings, categories, accounts, current.quickExpense)
                 _state.value = current.copy(
                     ready = true,
-                    type = defaults.type,
-                    categoryId = defaults.categoryId,
-                    accountId = defaults.accountId,
+                    type = source?.type ?: defaults.type,
+                    amountText = source?.let { Money.format(it.amountCents).replace(",", "") } ?: current.amountText,
+                    note = source?.note.orEmpty(),
+                    categoryId = if (source == null) defaults.categoryId else
+                        categories.firstOrNull { it.id == source.categoryId && it.type == source.type }?.id,
+                    accountId = source?.accountId?.takeIf { id -> accounts.any { it.id == id && !it.archived } }
+                        ?: defaults.accountId,
                     categories = categories,
                     accounts = accounts,
                 )
@@ -156,7 +166,10 @@ class RecordViewModel @Inject constructor(
     fun toggleTag(id: Long) {
         val current = _state.value.selectedTagIds
         _state.value = _state.value.copy(
-            selectedTagIds = if (id in current) current - id else current + id,
+            selectedTagIds = if (id in current) current - id else {
+                val books = _state.value.tags.filter { it.name.startsWith("账本·") }.map { it.id }
+                if (id in books) (current - books.toSet()) + id else current + id
+            },
         )
     }
 
@@ -183,7 +196,59 @@ class RecordViewModel @Inject constructor(
         _state.value = _state.value.copy(amountText = "", error = null)
     }
 
-    fun save() {
+    val options = repository.suite.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    fun template(name: String, fixed: Boolean) {
+        val current = _state.value
+        if (!current.ready || name.isBlank() || fixed && current.amountCents <= 0) return
+        val json = org.json.JSONObject().apply {
+            put("label", name.trim().take(20))
+            put("type", current.type.name)
+            put("amount", if (fixed) current.amountCents else 0L)
+            put("account", current.accountId ?: -1)
+            put("category", current.categoryId ?: -1)
+            put("note", current.note)
+            put("tags", org.json.JSONArray(current.selectedTagIds.toList()))
+        }
+        viewModelScope.launch {
+            runCatching { repository.putOption("template:${System.currentTimeMillis()}", json.toString()) }
+                .onFailure { _state.value = _state.value.copy(error = "模板未能保存") }
+        }
+    }
+
+    fun removeTemplate(key: String) {
+        if (key.startsWith("template:")) viewModelScope.launch { repository.putOption(key, null) }
+    }
+
+    fun applyTemplate(key: String) {
+        val current = _state.value
+        if (current.editing || !current.ready || current.saving) return
+        runCatching {
+            val json = org.json.JSONObject(options.value.getValue(key))
+            val type = TxnType.valueOf(json.getString("type"))
+            val tags = json.getJSONArray("tags")
+            val ids = (0 until tags.length()).map { tags.getLong(it) }.toSet()
+            val cents = json.getLong("amount")
+            require(cents in 0..99999999999L)
+            _state.value = current.copy(type = type,
+                categoryId = current.categories.find { it.id == json.getLong("category") && it.type == type }?.id,
+                accountId = current.accounts.find { it.id == json.getLong("account") && !it.archived }?.id,
+                amountText = if (cents == 0L) "" else Money.format(cents).replace(",", ""),
+                note = json.optString("note").take(40),
+                selectedTagIds = ids.intersect(current.tags.map { it.id }.toSet()), error = null)
+        }.onFailure { _state.value = current.copy(error = "模板无效，请重新创建") }
+    }
+
+    fun useCalculation(value: Long) {
+        _state.value = _state.value.copy(amountText = Money.format(value).replace(",", ""), error = null)
+    }
+
+    suspend fun existingReceipt()=editId?.let { repository.receipt(it) }
+    fun setAttaching(active:Boolean) { _state.value=_state.value.copy(attaching=active) }
+    fun attach(data:String) { if(!_state.value.saving) _state.value=_state.value.copy(attachment=data) }
+    fun save() = commit(false)
+    fun continueRecording() = commit(true)
+    private fun commit(again: Boolean) {
         val current = _state.value
         if (current.amountCents <= 0) {
             _state.value = current.copy(error = "请输入金额")
@@ -193,7 +258,7 @@ class RecordViewModel @Inject constructor(
         _state.value = current.copy(saving = true, error = null)
         viewModelScope.launch {
             runCatching {
-                repository.saveTransaction(
+                repository.saveWithReceipt(
                     editId,
                     NewTransaction(
                         type = current.type,
@@ -203,15 +268,20 @@ class RecordViewModel @Inject constructor(
                         note = current.note,
                         date = current.date,
                         tagIds = current.selectedTagIds.toList(),
-                    ),
+                    ),current.attachment,
                 )
             }.onSuccess { id ->
                 if (editId == null) {
                     // Preferences must not turn a committed transaction into a failed save.
-                    runCatching { settingsStore.rememberNewRecord(current.type, current.categoryId, current.accountId) }
+                    if(!repository.independent) runCatching { settingsStore.rememberNewRecord(current.type, current.categoryId, current.accountId) }
                 }
-                _state.value = _state.value.copy(saving = false)
-                _events.emit(RecordEvent.Saved(id))
+                if (again && editId == null) {
+                    _state.value = current.copy(saving = false, amountText = "", note = "", error = null, attachment=null)
+                    _events.emit(RecordEvent.Continued)
+                } else {
+                    _state.value = _state.value.copy(saving = false)
+                    _events.emit(RecordEvent.Saved(id))
+                }
             }.onFailure { error ->
                 val message = error.message ?: "保存失败"
                 _state.value = _state.value.copy(saving = false, error = message)

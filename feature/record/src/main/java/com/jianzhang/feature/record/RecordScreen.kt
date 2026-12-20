@@ -1,8 +1,15 @@
 package com.jianzhang.feature.record
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import com.jianzhang.core.designsystem.*
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -59,16 +68,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -78,11 +87,13 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jianzhang.core.common.Dates
-import com.jianzhang.core.common.Money
+import com.jianzhang.core.designsystem.AtlasTokens
 import com.jianzhang.core.designsystem.GlassPrimaryButton
 import com.jianzhang.core.designsystem.Jz
 import com.jianzhang.core.designsystem.JzDivider
-import com.jianzhang.core.designsystem.categoryGlyph
+import com.jianzhang.core.designsystem.CategoryMark
+import com.jianzhang.core.designsystem.MoneyLabel
+import com.jianzhang.core.designsystem.jzPress
 import com.jianzhang.core.model.Account
 import com.jianzhang.core.model.Category
 import com.jianzhang.core.model.Tag
@@ -93,6 +104,8 @@ import java.time.LocalDate
 fun RecordScreen(
     onClose: () -> Unit,
     onSaved: (Long) -> Unit,
+    onTransfer: () -> Unit,
+    onSmart: () -> Unit,
     modifier: Modifier = Modifier,
     simpleMode: Boolean = false,
     viewModel: RecordViewModel = hiltViewModel(),
@@ -107,6 +120,7 @@ fun RecordScreen(
             when (event) {
                 is RecordEvent.Saved -> onSaved(event.id)
                 is RecordEvent.Failed -> Unit
+                RecordEvent.Continued -> android.widget.Toast.makeText(context, "已保存，继续记账", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -116,7 +130,9 @@ fun RecordScreen(
         QuickRecord(state, viewModel, onClose, { showDetails = true }, simpleMode, modifier)
         return
     }
-    val screenWidth = LocalConfiguration.current.screenWidthDp
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val window = LocalWindowInfo.current.containerSize
+    val screenWidth = with(LocalDensity.current) { window.width.toDp().value }
     val fontScale = LocalDensity.current.fontScale
     val columns = when {
         fontScale >= 1.6f -> 2
@@ -126,12 +142,12 @@ fun RecordScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(Jz.colors.bg)
+            .mist()
             .navigationBarsPadding()
             .imePadding(),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { if (showDetails) showDetails = false else onClose() }) {
@@ -143,33 +159,63 @@ fun RecordScreen(
                 if (state.editing) "编辑记录" else "记一笔",
                 style = MaterialTheme.typography.titleLarge,
                 color = Jz.colors.ink,
-                modifier = Modifier.weight(1f).semantics { heading() },
+                modifier = Modifier.weight(1f).semantics { heading() }, textAlign=TextAlign.Center,
             )
-            TextButton(onClick = viewModel::save, enabled = state.canSave, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (state.editing) "保存修改" else "保存")
+            IconButton(onClick=viewModel::save,enabled=state.canSave) {
+                Icon(Icons.Filled.Check, "保存",Modifier.size(38.dp).background(if(state.canSave) Jz.colors.action else Jz.colors.ink3,AtlasTokens.pill).padding(7.dp),tint=Jz.colors.onAction)
             }
         }
-        JzDivider(hard = true)
-        TypeSwitch(state.type, viewModel::setType)
+        TypeSwitch(state.type, viewModel::setType, if(state.editing) null else onTransfer)
         AmountPanel(state.amountText, state.type)
+        var calc by remember { mutableStateOf(false) }
+        var operation by remember { mutableStateOf("") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TextButton(onClick = { operation=""; calc = true }) { Text("计算器") }
+            if (!state.editing) {
+                var templates by remember { mutableStateOf(false) }
+                TextButton(onClick = { templates = true }) { Text("模板") }
+                if (templates) TemplateChooser(viewModel, state) { templates = false }
+                TextButton(onClick = onSmart) { Text("智能录入") }
+                TextButton(enabled = state.canSave, onClick = viewModel::continueRecording) { Text("保存并继续") }
+            }
+        }
+        if (calc) {
+            var formula by remember { mutableStateOf(state.amountText.replace(",", "")+operation) }
+            val cents = runCatching { com.jianzhang.core.common.calculateCents(formula) }.getOrNull()
+            androidx.compose.material3.AlertDialog(onDismissRequest = { calc = false }, title = { Text("计算金额") },
+                text = {
+                    Column {
+                        androidx.compose.material3.OutlinedTextField(formula, { formula = it.take(100) }, singleLine = true)
+                        Text(cents?.let { "¥" + com.jianzhang.core.common.Money.format(it) } ?: "例：15+12.9+128÷4")
+                        Row { listOf("+","-","×","÷","清空").forEach { op ->
+                            TextButton(onClick = { formula = if (op == "清空") "" else formula + op },
+                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) { Text(op) }
+                        } }
+                    }
+                }, confirmButton = { TextButton(enabled = cents != null, onClick = {
+                    cents?.let(viewModel::useCalculation); calc = false
+                }) { Text("带入金额") } })
+        }
         if (state.error != null) {
-            Text(
-                state.error.orEmpty(),
-                color = Jz.colors.expense,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp),
-            )
+            Text(state.error.orEmpty(), color = Jz.colors.expense, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp))
         }
 
+        var allCategories by rememberSaveable(state.type) { mutableStateOf(false) }
+        val choices=state.visibleCategories
+        val capacity=columns*2
+        val collapsed=!allCategories && choices.size>capacity
+        val display=if(collapsed) {
+            val first=choices.take(capacity-1)
+            val selected=choices.firstOrNull { it.id==state.categoryId }
+            if(selected!=null && selected !in first) first.dropLast(1)+selected else first
+        } else choices
+        val short=with(LocalDensity.current) { window.height.toDp() < 570.dp }
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         ) {
-            item {
-                Text("分类", style = MaterialTheme.typography.labelSmall, color = Jz.colors.ink3)
-                Spacer(Modifier.height(9.dp))
-            }
-            items(state.visibleCategories.chunked(columns)) { row ->
+            items(display.chunked(columns)) { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { category ->
                         CategoryCell(
@@ -179,29 +225,33 @@ fun RecordScreen(
                             onClick = { viewModel.chooseCategory(category.id) },
                         )
                     }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    if(collapsed && row.size<columns) {
+                        Column(Modifier.weight(1f).clickable { allCategories=true }.padding(vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                            GlassSymbol(Icons.Filled.MoreHoriz,Jz.colors.ink2,48.dp)
+                            Spacer(Modifier.height(6.dp))
+                            Text("更多",color=Jz.colors.ink2,style=MaterialTheme.typography.bodyMedium)
+                        }
+                    } else repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
                 Spacer(Modifier.height(8.dp))
             }
             item {
-                Spacer(Modifier.height(4.dp))
-                JzDivider()
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) {
+                if(allCategories && choices.size>capacity) TextButton(onClick={allCategories=false}) {Text("收起分类")}
+                GlassGroup {
+                    ReceiptField(viewModel,state)
+                    Box(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
                         Row(
-                            Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { accountMenu = true },
+                            Modifier.fillMaxWidth().heightIn(min = 46.dp).clickable(role = Role.Button) { accountMenu = true },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = Jz.colors.ink3, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(7.dp))
+                            Icon(Icons.Outlined.AccountBalanceWallet,null,tint=Jz.colors.accent,modifier=Modifier.size(20.dp))
+                            Text("  账户",color=Jz.colors.ink)
+                            Spacer(Modifier.width(9.dp))
                             Text(
                                 state.accounts.firstOrNull { it.id == state.accountId }?.name ?: "自动选择账户",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Jz.colors.ink2,
-                                modifier = Modifier.weight(1f, fill = false),
+                                modifier = Modifier.weight(1f), textAlign=TextAlign.End,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -216,10 +266,10 @@ fun RecordScreen(
                             allowAutomatic = !state.quickExpense,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
+                    JzDivider(Modifier.padding(start=40.dp))
                     val dateLabel = if (state.date == LocalDate.now()) "今天" else Dates.cnDate(state.date)
                     TextButton(
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min=46.dp),
                         onClick = {
                             DatePickerDialog(
                                 context,
@@ -227,7 +277,12 @@ fun RecordScreen(
                                 state.date.year, state.date.monthValue - 1, state.date.dayOfMonth,
                             ).show()
                         },
-                    ) { Text(dateLabel, style = MaterialTheme.typography.labelLarge) }
+                    ) {
+                        Icon(Icons.Filled.CalendarToday,null,Modifier.size(19.dp))
+                        Text("  日期",color=Jz.colors.ink)
+                        Spacer(Modifier.weight(1f))
+                        Text("$dateLabel  ›",color=Jz.colors.ink2)
+                    }
                 }
                 JzDivider()
                 Spacer(Modifier.height(10.dp))
@@ -248,25 +303,28 @@ fun RecordScreen(
             }
         }
 
-        Keypad(
+        if (!imeVisible) Keypad(
             onKey = viewModel::appendKey,
             onBackspace = viewModel::backspace,
             onClear = viewModel::clearAmount,
             onSave = viewModel::save,
             canSave = state.canSave,
             saving = state.saving,
+            showSave = false,
+            onOperator = {operation=it;calc=true},
         )
     }
 }
 
 @Composable
-private fun TypeSwitch(type: TxnType, onType: (TxnType) -> Unit) {
+fun TypeSwitch(type: TxnType, onType: (TxnType) -> Unit, transfer: (() -> Unit)?) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal=14.dp).background(Jz.colors.track,AtlasTokens.tileShape).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TypeItem("支出", Icons.Outlined.NorthEast, type == TxnType.EXPENSE, Jz.colors.expense, Modifier.weight(1f)) { onType(TxnType.EXPENSE) }
         TypeItem("收入", Icons.Outlined.SouthWest, type == TxnType.INCOME, Jz.colors.income, Modifier.weight(1f)) { onType(TxnType.INCOME) }
+        if(transfer!=null) TypeItem("转账",Icons.Filled.SwapHoriz,false,Jz.colors.ink,Modifier.weight(1f),transfer)
     }
 }
 
@@ -274,55 +332,29 @@ private fun TypeSwitch(type: TxnType, onType: (TxnType) -> Unit) {
 private fun TypeItem(label: String, icon: ImageVector, selected: Boolean, color: Color, modifier: Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        modifier.heightIn(min = 48.dp).clip(shape)
-            .background(if (selected) color.copy(alpha = 0.1f) else Jz.colors.surface)
-            .border(1.dp, if (selected) color else Jz.colors.line, shape)
+        modifier.heightIn(min = 38.dp).clip(shape)
+            .background(if (selected) Jz.colors.surface else Color.Transparent)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = if (selected) color else Jz.colors.ink2, modifier = Modifier.size(19.dp))
+
         Text(label, style = MaterialTheme.typography.titleMedium, color = if (selected) Jz.colors.ink else Jz.colors.ink2)
     }
 }
 
 @Composable
-private fun AmountPanel(amountText: String, type: TxnType) {
-    val color = if (type == TxnType.EXPENSE) Jz.colors.expense else Jz.colors.income
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        Text("金额", style = MaterialTheme.typography.labelSmall, color = Jz.colors.ink3)
-        Spacer(Modifier.height(7.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("¥", color = color, fontSize = 23.sp, modifier = Modifier.padding(bottom = 5.dp, end = 5.dp))
-            Text(
-                if (amountText.isBlank()) "0.00" else amountText,
-                color = if (amountText.isBlank()) Jz.colors.ink3 else Jz.colors.ink,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium,
-                fontSize = 42.sp,
-                letterSpacing = (-1).sp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.width(2.dp).height(38.dp).background(color).padding(bottom = 3.dp))
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            Money.format(Money.parseToCents(amountText) ?: 0, false) + " 元",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Jz.colors.ink3,
-            fontFamily = FontFamily.Monospace,
-        )
+fun AmountPanel(amountText: String, type: TxnType) {
+    val value = amountText.ifBlank { "0.00" }
+    Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=6.dp).studioSurface(true).padding(vertical=12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+        MoneyLabel("¥$value",style=if(value.length>9) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayLarge)
+        Box(Modifier.width(2.dp).height(43.dp).background(Jz.colors.ruler))
     }
-    JzDivider()
 }
 
 @Composable
-private fun CategoryCell(
+fun CategoryCell(
     category: Category,
     selected: Boolean,
     modifier: Modifier,
@@ -333,18 +365,11 @@ private fun CategoryCell(
         modifier
             .heightIn(min = 64.dp)
             .clip(shape)
-            .background(if (selected) Jz.colors.surfaceRaised else Jz.colors.surface)
-            .border(1.dp, if (selected) Jz.colors.accent else Jz.colors.line, shape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 10.dp),
+            .padding(horizontal = 3.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            categoryGlyph(category.icon).image,
-            contentDescription = null,
-            tint = if (selected) Jz.colors.accent else Jz.colors.ink2,
-            modifier = Modifier.size(23.dp),
-        )
+        CategoryMark(category.icon, category.type, modifier=if(selected) Modifier.border(2.dp,Jz.colors.ruler,AtlasTokens.pill) else Modifier, size = 48.dp)
         Spacer(Modifier.height(6.dp))
         Text(
             category.name,
@@ -373,7 +398,7 @@ private fun AccountMenu(
         )
         accounts.forEach { account ->
             DropdownMenuItem(
-                text = { Text(account.name) },
+                text = { Text(account.name,Modifier.studioSurface(true).padding(10.dp),color=Jz.colors.ink) },
                 onClick = { onChoose(account.id) },
                 trailingIcon = { if (selectedId == account.id) Icon(Icons.Outlined.Check, "已选", tint = Jz.colors.accent) },
             )
@@ -421,13 +446,15 @@ private fun TagChip(tag: Tag, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Keypad(
+fun Keypad(
     onKey: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
     onSave: () -> Unit,
     canSave: Boolean,
     saving: Boolean,
+    showSave: Boolean = true,
+    onOperator: ((String)->Unit)?=null,
     large: Boolean = false,
 ) {
     val keys = listOf(
@@ -439,10 +466,10 @@ private fun Keypad(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Jz.colors.surface.copy(alpha = 0.96f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(Jz.colors.bg)
+            .padding(horizontal = Jz.space.page, vertical = 12.dp),
     ) {
-        keys.forEach { row ->
+        keys.forEachIndexed { line,row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { key ->
                     if (key == "⌫") {
@@ -457,11 +484,15 @@ private fun Keypad(
                         KeypadKey(label = key, modifier = Modifier.weight(1f), onClick = { onKey(key) }, large = large)
                     }
                 }
+                if(onOperator!=null) {
+                    val op=listOf("÷","×","−","+")[line]
+                    KeypadKey(op,Modifier.weight(.8f),{onOperator(if(op=="−") "-" else op)},large=large)
+                }
             }
             Spacer(Modifier.height(7.dp))
         }
-        GlassPrimaryButton(
-            text = if (saving) "保存中…" else "记入",
+        if (showSave) GlassPrimaryButton(
+            text = if (saving) "保存中…" else "记入账本",
             onClick = onSave,
             enabled = canSave,
         )
@@ -477,14 +508,22 @@ private fun KeypadKey(
     onLongClick: (() -> Unit)? = null,
     large: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(if(Jz.colors==PaperColors) 6.dp else 15.dp)
+    val haptic=androidx.compose.ui.platform.LocalHapticFeedback.current
+    val effects=LocalJzMotionEnabled.current
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
-            .heightIn(min = if (large) 53.dp else 48.dp)
+            .heightIn(min = if (large) 55.dp else 50.dp)
+            .jzPress(interaction)
             .clip(shape)
-            .background(Jz.colors.surfaceRaised)
-            .border(1.dp, Jz.colors.line, shape)
-            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick,
+            .background(if(label=="⌫") Jz.colors.selection else Jz.colors.surface)
+            .border(1.dp,Jz.colors.line,shape)
+            .combinedClickable(interactionSource = interaction, indication = ripple(), role = Role.Button,
+                onClick = {
+                    if(effects) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }, onLongClick = onLongClick,
                 onLongClickLabel = if (onLongClick != null) "清空金额" else null)
             .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center,
@@ -495,8 +534,8 @@ private fun KeypadKey(
             Text(
                 label,
                 color = Jz.colors.ink,
-                fontFamily = FontFamily.Monospace,
-                fontSize = if (large) 24.sp else 20.sp,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                fontSize = if (large) 25.sp else 22.sp,
                 textAlign = TextAlign.Center,
             )
         }
@@ -517,44 +556,49 @@ private fun QuickRecord(
     val category = state.visibleCategories.firstOrNull { it.id == state.categoryId }
     val activeAccounts = state.accounts.filterNot { it.archived }
     val account = activeAccounts.firstOrNull { it.id == state.accountId }
-    val base = modifier.fillMaxSize().background(Jz.colors.bg).navigationBarsPadding()
+    val headerShape = RoundedCornerShape(14.dp)
+    val base = modifier.fillMaxSize().mist().navigationBarsPadding()
     BoxWithConstraints(base, contentAlignment = Alignment.TopCenter) {
-        val compact = maxHeight < 585.dp || LocalDensity.current.fontScale > 1.45f
+        val compact = maxHeight < 680.dp || LocalDensity.current.fontScale > 1.45f
         val scroll = rememberScrollState()
         Column(
             Modifier.widthIn(max = 520.dp).fillMaxWidth().fillMaxSize()
                 .then(if (compact) Modifier.verticalScroll(scroll) else Modifier),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Jz.space.page, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "关闭", tint = Jz.colors.ink2) }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(48.dp).clip(headerShape).background(Jz.colors.surface)
+                        .border(1.dp, Jz.colors.line, headerShape),
+                ) { Icon(Icons.Outlined.Close, "关闭", tint = Jz.colors.ink) }
+                Spacer(Modifier.width(10.dp))
                 Text(if (state.type == TxnType.EXPENSE) "记支出" else "记收入",
-                    style = if (simpleMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                    style = if (simpleMode) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
                     color = Jz.colors.ink,
                     modifier = Modifier.weight(1f).semantics { heading() })
                 TextButton(onClick = onDetails, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("详细记账", color = Jz.colors.ink2)
+                    Text("详细记账", color = Jz.colors.accent)
                 }
             }
-            JzDivider()
             val content = if (compact) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState())
-            Column(content.fillMaxWidth().padding(horizontal = 22.dp, vertical = 16.dp)) {
-                Text("金额（元）", style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink2)
-                Spacer(Modifier.height(5.dp))
+            Column(content.fillMaxWidth().padding(horizontal = Jz.space.page, vertical = 16.dp)) {
+                Text("金额（元）", style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink2)
                 val value = state.amountText.ifBlank { "0.00" }
-                Text(
-                    "¥ $value",
+                MoneyLabel(
+                    "¥ " + value,
+                    Modifier.padding(top = 5.dp),
+                    style = if (value.length > 10) MaterialTheme.typography.displaySmall else
+                        if (value.length > 7) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge,
                     color = if (state.amountText.isBlank()) Jz.colors.ink2 else Jz.colors.ink,
-                    style = if (value.length > 10) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold,
                 )
-                Spacer(Modifier.height(16.dp))
+                JzDivider(Modifier.padding(top = 15.dp, bottom = 16.dp))
                 QuickField(
                     label = "分类",
                     value = category?.name ?: if (state.ready) "未分类" else "加载中…",
-                    icon = categoryGlyph(category?.icon).image,
+                    leading = { CategoryMark(category?.icon, state.type, size = 32.dp) },
                     onClick = { categoryMenu = true },
                     enabled = state.ready && state.visibleCategories.isNotEmpty(),
                 ) {
@@ -563,7 +607,7 @@ private fun QuickRecord(
                         state.visibleCategories.forEach { item ->
                             DropdownMenuItem(
                                 text = { Text(item.name) },
-                                leadingIcon = { Icon(categoryGlyph(item.icon).image, null) },
+                                leadingIcon = { CategoryMark(item.icon, item.type, size = 32.dp) },
                                 trailingIcon = { if (category?.id == item.id) Icon(Icons.Outlined.Check, "已选") },
                                 onClick = { viewModel.chooseCategory(item.id); categoryMenu = false },
                             )
@@ -574,12 +618,17 @@ private fun QuickRecord(
                 QuickField(
                     label = "账户",
                     value = account?.name ?: if (state.ready) "没有在用账户" else "加载中…",
-                    icon = Icons.Outlined.AccountBalanceWallet,
+                    leading = { Icon(Icons.Outlined.AccountBalanceWallet, null, tint = Jz.colors.ink2, modifier = Modifier.size(21.dp)) },
                     onClick = { accountMenu = true },
                     enabled = state.ready && activeAccounts.isNotEmpty(),
                 ) {
                     AccountMenu(accountMenu, activeAccounts, state.accountId, { accountMenu = false },
                         { viewModel.chooseAccount(it); accountMenu = false }, allowAutomatic = false)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.date == LocalDate.now()) "今天" else Dates.weekday(state.date),
+                        style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink2, modifier = Modifier.weight(1f))
+                    Text(Dates.cnDate(state.date), style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink2)
                 }
                 state.error?.let {
                     Text(it, color = Jz.colors.expense, style = MaterialTheme.typography.bodyMedium,
@@ -602,7 +651,7 @@ private fun QuickRecord(
 private fun QuickField(
     label: String,
     value: String,
-    icon: ImageVector,
+    leading: @Composable () -> Unit,
     onClick: () -> Unit,
     enabled: Boolean,
     menu: @Composable () -> Unit,
@@ -610,7 +659,7 @@ private fun QuickField(
     val shape = RoundedCornerShape(12.dp)
     Box {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+            Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
                 .background(Jz.colors.surface)
                 .border(1.dp, Jz.colors.line, shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -618,10 +667,10 @@ private fun QuickField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Icon(icon, null, tint = Jz.colors.ink2, modifier = Modifier.size(21.dp))
+            leading()
             Text(label, style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink2)
             Text(value, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                color = Jz.colors.ink)
+                textAlign = TextAlign.End, color = Jz.colors.ink)
             if (enabled) Icon(Icons.Outlined.ExpandMore, null, tint = Jz.colors.ink2)
         }
         menu()

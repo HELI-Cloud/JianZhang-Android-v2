@@ -1,8 +1,10 @@
 package com.jianzhang.core.designsystem
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import com.jianzhang.core.designsystem.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -10,62 +12,63 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.material3.ripple
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jianzhang.core.common.Dates
 import com.jianzhang.core.common.Money
+import java.time.YearMonth
 import com.jianzhang.core.model.TxnType
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 
 @Composable
 fun JzPage(
@@ -82,23 +85,27 @@ fun JzPage(
 @Composable
 fun PageHeader(
     title: String,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp),
-        verticalAlignment = Alignment.Bottom,
+        modifier = modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.headlineLarge,
+                textAlign=if(LocalAtlasDetail.current) TextAlign.Center else TextAlign.Start,
+                style = when {
+                    LocalAtlasDetail.current -> AtlasTokens.detailTitle
+                    LocalAtlasCompact.current -> AtlasTokens.compactTitle
+                    else -> AtlasTokens.rootTitle
+                }.copy(fontFamily = Jz.fontFamily),
                 color = Jz.colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(end=if(LocalAtlasDetail.current && trailing==null) 46.dp else 0.dp).semantics { heading() },
             )
-            if (subtitle != null) {
+            if (subtitle != null && !LocalAtlasDetail.current) {
                 Spacer(Modifier.height(5.dp))
                 Text(
                     subtitle,
@@ -114,16 +121,16 @@ fun PageHeader(
 }
 
 @Composable
-fun SectionTitle(title: String, right: String? = null, modifier: Modifier = Modifier) {
+fun SectionTitle(title: String, modifier: Modifier = Modifier, right: String? = null) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
+        modifier = modifier.fillMaxWidth().padding(top = AtlasTokens.sectionGap, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             title,
-            style = MaterialTheme.typography.labelSmall,
-            color = Jz.colors.ink2,
-            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.headlineMedium,
+            color = Jz.colors.ink,
+            modifier = Modifier.weight(1f).semantics { heading() },
         )
         if (right != null) {
             Text(
@@ -136,7 +143,6 @@ fun SectionTitle(title: String, right: String? = null, modifier: Modifier = Modi
             )
         }
     }
-    JzDivider()
 }
 
 @Composable
@@ -144,7 +150,7 @@ fun JzDivider(modifier: Modifier = Modifier, hard: Boolean = false) {
     Box(
         modifier
             .fillMaxWidth()
-            .height(1.dp)
+            .height(0.6.dp)
             .background(if (hard) Jz.colors.lineHard else Jz.colors.line),
     )
 }
@@ -152,35 +158,56 @@ fun JzDivider(modifier: Modifier = Modifier, hard: Boolean = false) {
 @Composable
 fun AmountText(
     cents: Long,
-    type: TxnType? = null,
     modifier: Modifier = Modifier,
+    type: TxnType? = null,
     large: Boolean = false,
     showSign: Boolean = true,
 ) {
-    val color = when (type) {
-        TxnType.INCOME -> Jz.colors.income
-        TxnType.EXPENSE -> Jz.colors.expense
-        null -> Jz.colors.ink
+    val signed = when {
+        !showSign || type == null -> Money.format(cents)
+        type == TxnType.EXPENSE && cents > 0 -> "−" + Money.format(cents)
+        else -> Money.format(cents, showSign = true)
     }
-    val prefix = when {
-        !showSign || type == null -> ""
-        cents > 0 && type == TxnType.INCOME -> "+"
-        type == TxnType.EXPENSE -> "-"
-        else -> ""
-    }
-    Text(
-        text = prefix + Money.format(kotlin.math.abs(cents), false),
-        modifier = modifier,
-        color = color,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = if (large) 40.sp else 15.sp,
-        letterSpacing = if (large) (-0.6).sp else 0.sp,
-        textAlign = TextAlign.End,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
+    MoneyLabel(
+        signed,
+        modifier,
+        style = if (large) MaterialTheme.typography.displayLarge else MaterialTheme.typography.titleMedium,
+        color = Jz.colors.ink,
     )
+}
+
+@Composable
+fun MoneyLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.displayLarge,
+    color: Color = Jz.colors.ink,
+    alignment: TextAlign = TextAlign.Start,
+) {
+    Text(
+        text = text,
+        modifier = modifier,
+        style = AtlasTokens.figure(style).copy(fontFamily = Jz.fontFamily),
+        textAlign = alignment,
+        color = color,
+    )
+}
+
+@Composable
+fun CategoryMark(key: String?, type: TxnType? = null, modifier: Modifier = Modifier, size: Dp = 44.dp) {
+    val glyph = categoryGlyph(key)
+    val dark = Jz.colors.isDark
+    val tone = if (glyph.key == key || type != TxnType.INCOME) glyph.tone else CategoryTone.Green
+    Box(
+        modifier.size(size).clip(if(Jz.colors==PaperColors) RoundedCornerShape(6.dp) else RoundedCornerShape(14.dp))
+            .background(if(dark) Jz.colors.surfaceRaised else tone.tint(dark))
+            .border(1.dp,tone.ink(dark).copy(if(dark) .4f else .12f),
+                if(Jz.colors==PaperColors) RoundedCornerShape(6.dp) else RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if(glyph.key in inkPaths) InkGlyph(glyph.key,tone.ink(dark),Modifier.size(size*.62f))
+        else Icon(glyph.image,null,tint=tone.ink(dark),modifier=Modifier.size(size*.54f))
+    }
 }
 
 @Composable
@@ -193,18 +220,23 @@ fun GaugeBar(
 ) {
     val colors = Jz.colors
     Canvas(modifier.fillMaxWidth().height(height)) {
-        val w = size.width
         val h = size.height
-        drawRect(colors.track)
-        drawRect(
-            color = if (over) colors.expense else colors.accent.copy(alpha = 0.92f),
-            size = Size(w * progress.coerceIn(0f, 1f), h),
-        )
-        for (i in 1 until ticks) {
-            val x = w * i / ticks
-            drawLine(colors.bg.copy(alpha = 0.58f), Offset(x, 0f), Offset(x, h), 1.dp.toPx())
+        val w = size.width
+        val trackHeight = minOf(4.dp.toPx(), h * 0.36f)
+        val trackTop = h - trackHeight
+        val amount = progress.coerceIn(0f, 1f)
+        val tone = if (over) colors.expense else colors.ruler
+        drawRoundRect(colors.track, Offset(0f, trackTop), Size(w, trackHeight), CornerRadius(trackHeight / 2))
+        if (amount > 0f) drawRoundRect(tone, Offset(0f, trackTop), Size(w * amount, trackHeight), CornerRadius(trackHeight / 2))
+        if (ticks > 0) for (i in 0..ticks) {
+            val x = 0.5.dp.toPx() + (w - 1.dp.toPx()) * i / ticks
+            val end = trackTop - 2.dp.toPx()
+            if (end > 0f) drawLine(
+                color = if (i.toFloat() / ticks <= amount) tone else colors.lineHard,
+                start = Offset(x, if (i % 5 == 0) 0f else end * 0.48f),
+                end = Offset(x, end), strokeWidth = 1.dp.toPx(),
+            )
         }
-        drawRect(colors.lineHard, style = Stroke(1.dp.toPx()))
     }
 }
 
@@ -217,7 +249,7 @@ fun GaugeScale(labels: List<String>, modifier: Modifier = Modifier) {
                 text = label,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum",
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
                     letterSpacing = 0.sp,
@@ -245,238 +277,87 @@ fun GlassPrimaryButton(
     enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressDuration = if (pressed) 90 else 160
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.985f else 1f,
-        animationSpec = tween(pressDuration),
-        label = "glass-scale",
-    )
-    val translation by animateDpAsState(
-        targetValue = if (pressed) 1.dp else 0.dp,
-        animationSpec = tween(pressDuration),
-        label = "glass-y",
-    )
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = translation.toPx()
-                alpha = if (enabled) 1f else 0.42f
-            }
-            .shadow(10.dp, shape, clip = false)
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .jzPress(interaction)
             .clip(shape)
-            .drawWithCache {
-                val body = Brush.verticalGradient(
-                    listOf(Color(0xFFFFDCA0), Color(0xFFEFC05F), Color(0xFFD5A038), Color(0xFFB07E26)),
-                )
-                val rim = Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFE6B85C)))
-                onDrawBehind {
-                    drawRect(body)
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFFFFF).copy(alpha = 0.55f), Color.Transparent),
-                            center = Offset(size.width * 0.2f, -size.height * 0.1f),
-                            radius = size.width * 0.8f,
-                        ),
-                    )
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFF6DB).copy(alpha = 0.30f), Color.Transparent),
-                            center = Offset(size.width * 0.5f, size.height * 1.15f),
-                            radius = size.width * 0.7f,
-                        ),
-                    )
-                    drawRoundRect(
-                        brush = rim,
-                        cornerRadius = CornerRadius(18.dp.toPx()),
-                        style = Stroke(1.dp.toPx()),
-                    )
-                }
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            ),
+            .background(if (enabled) Jz.colors.action else Jz.colors.track)
+            .clickable(interactionSource = interaction, indication = ripple(), enabled = enabled,
+                role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            color = Color(0xFF2B1C05),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 2.sp,
-        )
+        Text(text, color = if (enabled) Jz.colors.onAction else Jz.colors.ink2,
+            style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     }
 }
 
-@Composable
-fun GlassKey(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressDuration = if (pressed) 80 else 140
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = tween(pressDuration),
-        label = "key-scale",
-    )
-    val translation by animateDpAsState(
-        targetValue = if (pressed) 1.dp else 0.dp,
-        animationSpec = tween(pressDuration),
-        label = "key-y",
-    )
-    val shape = RoundedCornerShape(15.dp)
-    Box(
-        modifier = modifier
-            .size(48.dp)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = translation.toPx()
-                }
-                .shadow(if (selected) 8.dp else 6.dp, shape, clip = false)
-                .clip(shape)
-                .drawWithCache {
-                    val body = Brush.verticalGradient(
-                        listOf(Color(0xFFFFE0AA), Color(0xFFEFC05F), Color(0xFFD5A038), Color(0xFFB07E26)),
-                    )
-                    onDrawBehind {
-                        drawRect(body)
-                        drawRect(
-                            Brush.radialGradient(
-                                colors = listOf(Color.White.copy(alpha = 0.58f), Color.Transparent),
-                                center = Offset(size.width * 0.2f, -size.height * 0.15f),
-                                radius = size.width * 0.9f,
-                            ),
-                        )
-                        drawRoundRect(
-                            brush = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.9f), Color(0xFFFFE6B8).copy(alpha = 0.45f))),
-                            cornerRadius = CornerRadius(15.dp.toPx()),
-                            style = Stroke(1.dp.toPx()),
-                        )
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Outlined.Add, contentDescription = "记一笔", tint = Color(0xFF2B1C05), modifier = Modifier.size(22.dp))
-        }
-    }
-}
+private data class BottomTab(val route: String, val label: String, val icon: ImageVector)
 
-data class BottomTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-)
-
-val MainTabs = listOf(
-    BottomTab("overview", "刻度", Icons.Outlined.Speed),
-    BottomTab("ledger", "流水", Icons.AutoMirrored.Outlined.List),
-    BottomTab("stats", "统计", Icons.Outlined.BarChart),
-    BottomTab("mine", "我的", Icons.Outlined.Person),
+private val atlasTabs = listOf(
+    BottomTab("overview", "首页", Icons.Filled.Home),
+    BottomTab("ledger", "账本", Icons.AutoMirrored.Outlined.List),
+    BottomTab("stats", "洞察", Icons.Filled.BarChart),
+    BottomTab("wallet", "钱包", Icons.Filled.AccountBalanceWallet),
 )
 
 @Composable
-fun GlassBottomBar(
-    hazeState: HazeState,
+fun AtlasBottomBar(
     selectedRoute: String,
     onTab: (String) -> Unit,
-    onAdd: () -> Unit,
+    onRecord: () -> Unit,
+    translucent: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = Jz.colors
-    val style = HazeStyle(
-        backgroundColor = Color.Transparent,
-        tints = listOf(HazeTint(color = colors.glassMid, blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver)),
-        blurRadius = 22.dp,
-        noiseFactor = 0.04f,
-        fallbackTint = HazeTint(color = colors.glassBottom),
-    )
+    val surface = colors.surfaceRaised
+    val fill = surface.copy(alpha = if (translucent) AtlasTokens.tabOpacity else 1f)
+    val paperBar = colors == PaperColors
+    val actionFill = if(paperBar) listOf(colors.action,colors.action) else listOf(Color(0xFF329FFF),Color(0xFF034CE7))
+    val elevation = if (translucent) AtlasTokens.glassShadow else 0.dp
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .hazeEffect(hazeState, style)
-            .background(
-                Brush.verticalGradient(
-                    listOf(colors.glassTop, colors.glassMid, colors.glassBottom),
-                ),
-            )
-            .border(1.dp, colors.lineHard),
+        modifier = modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = AtlasTokens.gutter, vertical = 10.dp),
+        contentAlignment = Alignment.BottomCenter,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(63.dp).padding(horizontal = 8.dp),
+            Modifier.widthIn(max = 520.dp).fillMaxWidth().shadow(elevation,AtlasTokens.pill).clip(AtlasTokens.pill).background(fill).border(1.dp,colors.line,AtlasTokens.pill).padding(horizontal=4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TabItem(MainTabs[0], selectedRoute, onTab)
-            TabItem(MainTabs[1], selectedRoute, onTab)
-            Box(Modifier.width(58.dp), contentAlignment = Alignment.Center) {
-                GlassKey(onAdd, selected = false)
+            Row(
+                Modifier.weight(1f).heightIn(min = AtlasTokens.tabHeight)
+                    .clip(AtlasTokens.pill)
+                    .padding(4.dp).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                atlasTabs.forEachIndexed { index, tab ->
+                    if (index == 2) {
+                        Box(
+                            Modifier.size(48.dp).clip(AtlasTokens.pill)
+                                .background(androidx.compose.ui.graphics.Brush.verticalGradient(actionFill)).clickable(role = Role.Button, onClick = onRecord),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Filled.Add, "记一笔", tint = Color.White, modifier = Modifier.size(25.dp)) }
+                    }
+                    val selected = selectedRoute == tab.route
+                    val tint = if (selected) colors.accent else colors.ink2
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 54.dp).clip(AtlasTokens.pill)
+                            .background(if (selected) colors.selection else Color.Transparent)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onTab(tab.route) })
+                            .padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(tab.icon, null, tint = tint, modifier = Modifier.size(22.dp))
+                        Text(tab.label, color = tint,
+                            style = AtlasTokens.tabLabel.copy(fontFamily = Jz.fontFamily), textAlign = TextAlign.Center)
+                    }
+                }
             }
-            TabItem(MainTabs[2], selectedRoute, onTab)
-            TabItem(MainTabs[3], selectedRoute, onTab)
-        }
-    }
-}
 
-@Composable
-private fun TabItem(tab: BottomTab, selectedRoute: String, onTab: (String) -> Unit) {
-    val selected = selectedRoute == tab.route
-    Column(
-        modifier = Modifier
-            .width(62.dp)
-            .selectable(
-                selected = selected,
-                role = Role.Tab,
-                onClick = { onTab(tab.route) },
-            )
-            .padding(vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            tab.icon,
-            contentDescription = tab.label,
-            tint = if (selected) Jz.colors.ink else Jz.colors.ink3,
-            modifier = Modifier.size(19.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            tab.label,
-            color = if (selected) Jz.colors.ink else Jz.colors.ink3,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 11.sp,
-        )
-        Spacer(Modifier.height(3.dp))
-        Box(
-            Modifier
-                .width(18.dp)
-                .height(2.dp)
-                .background(if (selected) Jz.colors.accent else Color.Transparent),
-        )
+        }
     }
 }
 
@@ -491,7 +372,7 @@ fun EmptyState(
         modifier = modifier.fillMaxWidth().padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("—", color = Jz.colors.ink3, fontFamily = FontFamily.Monospace, fontSize = 28.sp)
+        Text("—", color = Jz.colors.ink3, fontFamily = Jz.fontFamily, fontSize = 28.sp)
         Spacer(Modifier.height(12.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink)
         Spacer(Modifier.height(5.dp))
@@ -507,7 +388,9 @@ fun EmptyState(
 fun JzOutlinedButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .border(BorderStroke(1.dp, Jz.colors.lineHard), RoundedCornerShape(0.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .border(BorderStroke(1.dp, Jz.colors.lineHard), RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
@@ -526,7 +409,7 @@ fun MetricRow(label: String, value: String, valueColor: Color = Jz.colors.ink) {
             value,
             style = MaterialTheme.typography.titleMedium,
             color = valueColor,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = Jz.fontFamily,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -538,3 +421,16 @@ fun MetricRow(label: String, value: String, valueColor: Color = Jz.colors.ink) {
 
 
 
+
+
+@Composable
+fun MonthControl(month: YearMonth, previous: () -> Unit, next: () -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick={open=true}) { Icon(Icons.Filled.CalendarToday,null,Modifier.size(17.dp)); Text(" " + (if(month.year==YearMonth.now().year) "${month.monthValue}月" else Dates.cnMonth(month)) + " ⌄") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("上个月") }, onClick = {open=false;previous()})
+            DropdownMenuItem(text = { Text("下个月") }, enabled = month < YearMonth.now(), onClick = {open=false;next()})
+        }
+    }
+}

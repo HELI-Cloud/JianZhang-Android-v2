@@ -33,11 +33,12 @@ import java.util.concurrent.TimeUnit
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ReminderEntryPoint {
+    fun books(): com.jianzhang.core.data.SeparateBooks
     fun repository(): LedgerRepository
     fun settingsStore(): SettingsStore
 }
 
-private fun Context.reminderEntryPoint(): ReminderEntryPoint =
+internal fun Context.reminderEntryPoint(): ReminderEntryPoint =
     EntryPointAccessors.fromApplication(applicationContext, ReminderEntryPoint::class.java)
 
 object ReminderScheduler {
@@ -129,6 +130,9 @@ class ReminderCheckWorker(
         return runCatching {
             val settings = entry.settingsStore().settings.first()
             entry.repository().runRecurring(autoOnly = true)
+            entry.repository().runSavings()
+            entry.books().runScheduled()
+            LedgerWidgets.refresh(applicationContext)
             if (settings.systemNotify) {
                 val items = ReminderEngine.build(entry.repository(), settings)
                     .filter { it.kind == ReminderKind.BUDGET || it.kind == ReminderKind.BILL }
@@ -151,6 +155,9 @@ class CadenceReminderWorker(
             // never break the next day's alarm chain.
             ReminderScheduler.scheduleNextDailyAlarm(applicationContext, settings)
             entry.repository().runRecurring(autoOnly = true)
+            entry.repository().runSavings()
+            entry.books().runScheduled()
+            LedgerWidgets.refresh(applicationContext)
             if (settings.systemNotify) {
                 val items = ReminderEngine.build(entry.repository(), settings)
                 NotificationCenter.notifyNew(applicationContext, items)

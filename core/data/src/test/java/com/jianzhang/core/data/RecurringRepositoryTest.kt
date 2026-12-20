@@ -178,6 +178,48 @@ class RecurringRepositoryTest {
         assertThat(repository.runRecurring(today = LocalDate.of(2026, 1, 1), autoOnly = true)).isEqualTo(0)
         assertThat(db.transactionDao().count()).isEqualTo(1)
     }
+    @Test fun mixedBulkEditAndInUseCategoryTypeChangeAreRejected() = runBlocking {
+        val expense=repository.saveTransaction(null,NewTransaction(TxnType.EXPENSE,120,null,accountId))
+        val income=repository.saveTransaction(null,NewTransaction(TxnType.INCOME,700,null,accountId))
+        assertThat(runCatching {repository.bulkSetCategory(listOf(expense,income),categoryId)}.isFailure).isTrue()
+        assertThat(db.transactionDao().byId(expense)!!.categoryId).isNull()
+        repository.bulkSetCategory(listOf(expense),categoryId)
+        assertThat(runCatching {repository.saveCategory(categoryId,TxnType.INCOME,"其他","tag")}.isFailure).isTrue()
+        assertThat(db.categoryDao().byId(categoryId)!!.type).isEqualTo("EXPENSE")
+    }
+
+    @Test fun repeatedConfirmationCannotPostNextMonth() = runBlocking {
+        val day=LocalDate.of(2026,1,31)
+        val id=repository.saveRecurring(null,rule(day,null).copy(autoCreate=false,accountId=null))
+        repository.confirmRecurring(id,day)
+        assertThat(runCatching { repository.confirmRecurring(id,day) }.isFailure).isTrue()
+        assertThat(db.transactionDao().all().single().accountId).isNull()
+        assertThat(db.recurringDao().byId(id)!!.nextDate).isEqualTo("2026-02-28")
+    }
+
+    @Test fun deletedCategoryCannotBreakFollowingBillsOrRetainBudget() = runBlocking {
+        val day=LocalDate.of(2026,1,10)
+        val month=java.time.YearMonth.from(day)
+        repository.saveBudget(month,categoryId,50000)
+        repository.saveBudget(month,null,80000)
+        val id=repository.saveRecurring(null,rule(day,null))
+        repository.deleteCategory(categoryId)
+        assertThat(db.budgetDao().all().single().amountCents).isEqualTo(80000L)
+        assertThat(db.recurringDao().byId(id)!!.categoryId).isNull()
+        assertThat(repository.runRecurring(day)).isEqualTo(1)
+        assertThat(db.transactionDao().all().single().categoryId).isNull()
+    }
+
+    @Test fun archivedAccountPausesScheduledEntries() = runBlocking {
+        val day=LocalDate.of(2026,1,10)
+        db.accountDao().insert(AccountEntity(name="备用"))
+        val id=repository.saveRecurring(null,rule(day,null))
+        repository.setAccountArchived(accountId,true)
+        assertThat(repository.runRecurring(day)).isEqualTo(0)
+        assertThat(db.recurringDao().byId(id)!!.enabled).isFalse()
+        assertThat(runCatching { repository.confirmRecurring(id,day) }.isFailure).isTrue()
+    }
+
     private fun rule(start: LocalDate, end: LocalDate?): NewRecurring = NewRecurring(
         type = TxnType.EXPENSE,
         amountCents = 10_000,

@@ -29,8 +29,15 @@ data class AccountsUiState(
 
 @HiltViewModel
 class AccountsViewModel @Inject constructor(
-    private val repository: LedgerRepository,
+    @com.jianzhang.core.data.ForegroundLedger private val repository: LedgerRepository,
 ) : ViewModel() {
+    val schedule = repository.recurring.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    fun accountRows(month:YearMonth)=repository.observeTransactions(month)
+    val options = repository.suite.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    fun storeOption(key: String, value: String) {
+        viewModelScope.launch { runCatching { repository.putOption(key, value) }.onFailure { error.value = "保存外观失败" } }
+    }
+
     val error = MutableStateFlow<String?>(null)
     val busy = MutableStateFlow(false)
     private val month = MutableStateFlow(YearMonth.now())

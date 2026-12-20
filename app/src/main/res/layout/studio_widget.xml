@@ -1,0 +1,13 @@
+<GridLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:rowCount="2" android:columnCount="4" android:orientation="horizontal"
+    android:background="@drawable/studio_bg" android:padding="5dp">
+    <TextView android:id="@+id/widget_record" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_record"/>
+    <TextView android:id="@+id/widget_smart" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_smart"/>
+    <TextView android:id="@+id/widget_ledger" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_ledger"/>
+    <TextView android:id="@+id/widget_plan" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_plan"/>
+    <TextView android:id="@+id/widget_wallet" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_wallet"/>
+    <TextView android:id="@+id/widget_stats" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_stats"/>
+    <TextView android:id="@+id/widget_budget" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_budget"/>
+    <TextView android:id="@+id/widget_report" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:layout_gravity="fill" android:gravity="center" android:textSize="14sp" android:textColor="#FFFFFF" android:text="@string/studio_report"/>
+</GridLayout>

@@ -1,5 +1,14 @@
 package com.jianzhang.feature.planning
+import androidx.core.graphics.toColorInt
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,13 +17,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -39,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jianzhang.core.designsystem.AtlasLazyScreen
 import com.jianzhang.core.designsystem.EmptyState
 import com.jianzhang.core.designsystem.GlassPrimaryButton
 import com.jianzhang.core.designsystem.Jz
@@ -54,7 +62,7 @@ private val palette = listOf(
 )
 
 private fun parseColor(value: String): Color =
-    runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(Color(0xFFE9B44C))
+    runCatching { Color(value.toColorInt()) }.getOrDefault(Color(0xFFE9B44C))
 
 @Composable
 fun TagsScreen(
@@ -67,19 +75,23 @@ fun TagsScreen(
     var deleting by remember { mutableStateOf<TagUsage?>(null) }
     val error by viewModel.error.collectAsStateWithLifecycle()
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val matches=state.tags.filter { it.tag.name.contains(query,ignoreCase=true) }
+    AtlasLazyScreen(
+        detail = true, onBack = onBack,
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
-                    PageHeader("标签", "给流水加上你自己的维度", modifier = Modifier.weight(1f))
+                    GlassBack(onBack)
+                    PageHeader("标签", subtitle = "给流水加上你自己的维度", modifier = Modifier.weight(1f))
                 }
-                JzDivider()
+                StudioSummary("标签库","${state.tags.size} 个标签","项目账本 ${state.tags.count {it.tag.name.startsWith("账本·")}} 个 · 点击标签管理")
+                TextField(query,{query=it},Modifier.fillMaxWidth().padding(vertical=10.dp),placeholder={Text("搜索标签")},
+                    leadingIcon={Icon(Icons.Filled.Search,null)},shape=AtlasTokens.pill,singleLine=true,
+                    colors=TextFieldDefaults.colors(unfocusedIndicatorColor=Color.Transparent,focusedIndicatorColor=Color.Transparent))
+
             }
         }
         if (state.tags.isEmpty()) {
@@ -92,18 +104,13 @@ fun TagsScreen(
                 )
             }
         } else {
-            items(state.tags.size) { index ->
-                val usage = state.tags[index]
+            items(matches.size) { index ->
+                val usage = matches[index]
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Jz.space.page, vertical = 14.dp),
+                    Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=1.dp).background(Jz.colors.surface,AtlasTokens.cardShape).padding(horizontal=12.dp,vertical=6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Spacer(
-                        Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(parseColor(usage.tag.color)),
-                    )
+                    GlassSymbol(Icons.Filled.LocalOffer,parseColor(usage.tag.color))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(usage.tag.name, style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink)

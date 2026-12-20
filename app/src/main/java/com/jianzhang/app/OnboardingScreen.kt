@@ -1,5 +1,15 @@
 package com.jianzhang.app
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import com.jianzhang.core.designsystem.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +60,7 @@ fun OnboardingScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Jz.colors.bg)
+            .mist()
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -60,28 +70,24 @@ fun OnboardingScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 22.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("简账", style = MaterialTheme.typography.titleLarge, color = Jz.colors.ink, fontWeight = FontWeight.SemiBold)
-                Text("$step / 3", style = MaterialTheme.typography.labelLarge, color = Jz.colors.ink3)
-            }
-            Spacer(Modifier.height(42.dp))
             when (step) {
                 1 -> {
-                    Text("开始记清每一笔", style = MaterialTheme.typography.displaySmall, color = Jz.colors.ink)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "账本保存在这台设备上。先完成账户与提醒设置，之后可以随时在设置中修改。",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Jz.colors.ink2,
-                    )
-                    Spacer(Modifier.height(30.dp))
-                    SetupPoint("账户独立", "微信、支付宝和银行卡分别记录，余额只在记账或转账时变化。")
-                    SetupPoint("提醒一致", "应用内提醒与系统通知使用同一套判断规则。")
-                    SetupPoint("备份可控", "备份文件由你选择保存位置，必要时可设置加密口令。")
+                    Column(Modifier.fillMaxWidth().padding(top=58.dp,bottom=42.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                        LedgerBadge()
+                        Spacer(Modifier.height(24.dp))
+                        com.jianzhang.core.designsystem.StudioSummary("欢迎使用","简账 3.0","本地账本 · 浮光 / 纸境 / 极夜")
+                    }
+                    listOf(Triple(Icons.Filled.Bolt,"记录生活","随手记、截图识别与连续记账"),
+                        Triple(Icons.Filled.BarChart,"看见未来","周期计划、自由预算与储蓄目标"),
+                        Triple(Icons.Filled.Storage,"本地存储","账本保存在这台设备上")).forEach { (icon,title,caption) ->
+                        Row(Modifier.padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                            GlassSymbol(icon,size=54.dp)
+                            Column(Modifier.padding(start=16.dp)) {
+                                Text(title,style=MaterialTheme.typography.headlineMedium,color=Jz.colors.ink)
+                                Text(caption,color=Jz.colors.ink2)
+                            }
+                        }
+                    }
                 }
                 2 -> {
                     Text("账户与默认选项", style = MaterialTheme.typography.headlineMedium, color = Jz.colors.ink)
@@ -155,7 +161,7 @@ fun OnboardingScreen(
                         }
                     },
                     enabled = !busy,
-                    modifier = Modifier.weight(if (step > 1) 1f else 1.7f),
+                    modifier = Modifier.weight(if (step > 1) 1f else 1.7f).heightIn(min=52.dp),
                 ) {
                     if (busy) {
                         CircularProgressIndicator(

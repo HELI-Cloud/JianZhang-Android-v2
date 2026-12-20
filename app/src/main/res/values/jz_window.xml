@@ -1,0 +1,4 @@
+<resources>
+    <color name="jz_window_background">#E0EBFF</color>
+    <bool name="jz_light_system_bars">true</bool>
+</resources>

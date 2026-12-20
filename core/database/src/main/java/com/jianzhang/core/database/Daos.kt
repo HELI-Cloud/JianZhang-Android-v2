@@ -11,6 +11,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CategoryDao {
+    @Query("""SELECT EXISTS(SELECT 1 FROM transactions WHERE category_id=:id)
+        OR EXISTS(SELECT 1 FROM recurring_rules WHERE category_id=:id)
+        OR EXISTS(SELECT 1 FROM budgets WHERE category_id=:id)""")
+    suspend fun inUse(id:Long):Boolean
+
     @Query("SELECT * FROM categories ORDER BY type, sort, id")
     fun observeAll(): Flow<List<CategoryEntity>>
 
@@ -41,6 +46,9 @@ interface CategoryDao {
 
 @Dao
 interface TransactionDao {
+    @Query("SELECT COUNT(*) FROM transactions WHERE id IN (:ids) AND type=:type")
+    suspend fun countMatchingType(ids:List<Long>,type:String):Int
+
     @Query(
         """
         SELECT t.*, c.name AS category_name, c.icon AS category_icon, a.name AS account_name
@@ -431,6 +439,9 @@ interface TransactionDao {
 
 @Dao
 interface BudgetDao {
+    @Query("DELETE FROM budgets WHERE category_id = :id")
+    suspend fun removeCategoryBudgets(id: Long)
+
     @Query("SELECT * FROM budgets WHERE month = :month ORDER BY category_id IS NULL DESC, category_id")
     fun observeMonth(month: String): Flow<List<BudgetEntity>>
 
@@ -557,6 +568,9 @@ interface TransferDao {
     @Query("SELECT * FROM transfers ORDER BY date, id")
     suspend fun all(): List<TransferEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM transfers WHERE from_account_id=:id OR to_account_id=:id)")
+    suspend fun involves(id: Long): Boolean
+
     @Query("SELECT * FROM transfers WHERE id = :id LIMIT 1")
     suspend fun byId(id: Long): TransferEntity?
 
@@ -668,6 +682,12 @@ interface TransactionTagDao {
 
 @Dao
 interface RecurringDao {
+    @Query("UPDATE recurring_rules SET category_id = NULL WHERE category_id = :id")
+    suspend fun clearCategory(id: Long)
+
+    @Query("UPDATE recurring_rules SET enabled = 0 WHERE account_id = :id")
+    suspend fun pauseAccount(id: Long)
+
     @Query("SELECT * FROM recurring_rules ORDER BY enabled DESC, next_date, id")
     fun observeAll(): Flow<List<RecurringRuleEntity>>
 
@@ -741,6 +761,27 @@ interface ReminderDao {
 
 @Dao
 interface MetaDao {
+    @Query("SELECT * FROM app_meta WHERE key LIKE 'suite:%' AND key NOT LIKE 'suite:receipt:%'")
+    fun suite(): Flow<List<AppMetaEntity>>
+
+    @Query("SELECT * FROM app_meta WHERE key LIKE 'suite:%'")
+    suspend fun snapshot(): List<AppMetaEntity>
+
+    @Query("SELECT * FROM app_meta WHERE key GLOB 'suite:saving:*'")
+    suspend fun savingRules(): List<AppMetaEntity>
+
+    @Query("DELETE FROM app_meta WHERE key GLOB 'suite:deposit:*' AND value = :goal")
+    suspend fun detachGoal(goal: String)
+
+    @Query("SELECT * FROM app_meta WHERE key GLOB 'suite:return:*'")
+    suspend fun refundLinks(): List<AppMetaEntity>
+
+    @Query("DELETE FROM app_meta WHERE key LIKE 'suite:%'")
+    suspend fun clearSuite()
+
+    @Query("DELETE FROM transaction_tags WHERE transaction_id = :id AND tag_id IN (SELECT id FROM tags WHERE name LIKE '账本·%')")
+    suspend fun detachBook(id: Long)
+
     @Query("SELECT value FROM app_meta WHERE key = :key LIMIT 1")
     suspend fun get(key: String): String?
 

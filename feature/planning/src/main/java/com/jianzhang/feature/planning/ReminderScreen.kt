@@ -1,11 +1,23 @@
 package com.jianzhang.feature.planning
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,13 +30,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -52,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jianzhang.core.designsystem.AtlasLazyScreen
 import com.jianzhang.core.designsystem.EmptyState
 import com.jianzhang.core.designsystem.Jz
 import com.jianzhang.core.designsystem.JzDivider
@@ -69,6 +80,9 @@ fun ReminderScreen(
     onBack: () -> Unit = {},
     onOpenRecord: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenBudget: () -> Unit = {},
+    onOpenLedger: () -> Unit = {},
+    onOpenRecurring: () -> Unit = {},
     viewModel: PlanningViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -93,19 +107,19 @@ fun ReminderScreen(
         ActivityResultContracts.RequestPermission(),
     ) { notificationsGranted = notificationsAllowed(context) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    AtlasLazyScreen(
+        detail = true, onBack = onBack,
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
-                    PageHeader("提醒", "在需要的时候提醒，而不是一直打扰", modifier = Modifier.weight(1f))
+                    GlassBack(onBack)
+                    PageHeader("记账提醒", subtitle = "在需要的时候提醒，而不是一直打扰", modifier = Modifier.weight(1f))
                 }
-                JzDivider()
+                com.jianzhang.core.designsystem.StudioSummary("提醒中心",
+                    "%02d:%02d".format(settings.reminderHour,settings.reminderMinute),
+                    if(!notificationsGranted)"等待通知权限" else if(settings.dailyReminder)"每日记账提醒已开启" else "每日提醒未开启")
             }
         }
         if (settings.systemNotify && !notificationsGranted) {
@@ -115,7 +129,7 @@ fun ReminderScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(Jz.colors.surface)
+                            .background(Jz.colors.surface, AtlasTokens.passportShape)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -141,7 +155,7 @@ fun ReminderScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(Jz.colors.surface)
+                            .background(Jz.colors.surface, AtlasTokens.passportShape)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -162,6 +176,7 @@ fun ReminderScreen(
         }
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
+                GlassGroup { Column(Modifier.padding(horizontal=14.dp)) {
                 SectionTitle("提醒范围")
                 FlagLine("预算预警", "接近或超过本月预算时提示", settings.budgetAlert) {
                     viewModel.saveReminderSettings(settings.copy(budgetAlert = it))
@@ -204,6 +219,7 @@ fun ReminderScreen(
                     )
                 }
                 JzDivider()
+                } }
                 if (settings.weeklyReminder) {
                     SectionTitle("每周小结日")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -243,10 +259,13 @@ fun ReminderScreen(
                 ReminderCard(
                     item = item,
                     onDismiss = { viewModel.dismiss(item.key) },
-                    onConfirm = { item.ruleId?.let(viewModel::confirmRecurring) },
+                    onConfirm = { item.ruleId?.let { id -> item.occurrence?.let { viewModel.confirmRecurring(id,it) } } },
                     onOpen = {
                         if (item.route == "record") onOpenRecord()
                         if (item.route == "settings") onOpenSettings()
+                        if (item.route == "ledger") onOpenLedger()
+                        if (item.route == "budget") onOpenBudget()
+                        if (item.route == "recurring") onOpenRecurring()
                     },
                 )
             }
@@ -309,7 +328,7 @@ private fun openNotificationSettings(context: Context) {
 private fun openExactAlarmSettings(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-        data = Uri.parse("package:${context.packageName}")
+        data = "package:${context.packageName}".toUri()
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
@@ -329,7 +348,7 @@ private fun FlagLine(label: String, caption: String, checked: Boolean, onChange:
             Text(caption, style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink3)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(colors=SwitchDefaults.colors(checkedTrackColor=Color(0xFF30BF61)),checked = checked, onCheckedChange = onChange)
     }
     JzDivider()
 }
@@ -350,7 +369,7 @@ private fun ReminderCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = Jz.space.page, vertical = 10.dp)
-            .background(Jz.colors.surface),
+            .background(Jz.colors.surface, AtlasTokens.passportShape),
     ) {
         Box(Modifier.width(3.dp).height(74.dp).background(levelColor))
         Column(Modifier.weight(1f).padding(12.dp)) {
@@ -358,7 +377,7 @@ private fun ReminderCard(
             Spacer(Modifier.height(4.dp))
             Text(item.body, style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink2)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (item.confirmable) {
                     Text(
                         "确认入账",
@@ -367,9 +386,17 @@ private fun ReminderCard(
                         modifier = Modifier.clickable(onClick = onConfirm),
                     )
                 }
-                if (item.route == "record") {
+                val action=when(item.route) {
+                    "record" -> "去记一笔"
+                    "ledger" -> "查看账本"
+                    "budget" -> "查看预算"
+                    "recurring" -> "周期规则"
+                    "settings" -> "打开设置"
+                    else -> null
+                }
+                if (action != null) {
                     Text(
-                        "去记一笔",
+                        action,
                         style = MaterialTheme.typography.labelLarge,
                         color = Jz.colors.accent,
                         modifier = Modifier.clickable(onClick = onOpen),
@@ -399,21 +426,25 @@ private fun TimeDialog(
         onDismissRequest = onDismiss,
         title = { Text("提醒时间") },
         text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = h,
-                    onValueChange = { h = it.filter(Char::isDigit).take(2) },
-                    label = { Text("小时") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = m,
-                    onValueChange = { m = it.filter(Char::isDigit).take(2) },
-                    label = { Text("分钟") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
+            val wheelTheme = if(Jz.colors.isDark) android.R.style.Theme_Material else android.R.style.Theme_Material_Light
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+                androidx.compose.ui.viewinterop.AndroidView(factory={ context ->
+                    android.widget.NumberPicker(android.view.ContextThemeWrapper(context,wheelTheme)).apply {
+                        descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        minValue=0; maxValue=23; value=hour
+                        setFormatter { "%02d".format(it) }
+                        setOnValueChangedListener { _,_,v -> h=v.toString() }
+                    }
+                },modifier=Modifier.width(90.dp))
+                Text(":",style=MaterialTheme.typography.headlineMedium)
+                androidx.compose.ui.viewinterop.AndroidView(factory={ context ->
+                    android.widget.NumberPicker(android.view.ContextThemeWrapper(context,wheelTheme)).apply {
+                        descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        minValue=0; maxValue=59; value=minute
+                        setFormatter { "%02d".format(it) }
+                        setOnValueChangedListener { _,_,v -> m=v.toString() }
+                    }
+                },modifier=Modifier.width(90.dp))
             }
         },
         confirmButton = {

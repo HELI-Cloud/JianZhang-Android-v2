@@ -26,6 +26,7 @@ import javax.inject.Inject
 class LockViewModel @Inject constructor(
     private val settingsStore: SettingsStore,
     private val repository: LedgerRepository,
+    private val books: com.jianzhang.core.data.SeparateBooks,
     private val session: LockSession,
 ) : ViewModel() {
     val settings = settingsStore.settings
@@ -227,7 +228,7 @@ class LockViewModel @Inject constructor(
         viewModelScope.launch {
             busy.value = true
             runCatching {
-                repository.resetAllData()
+                books.resetForLockRecovery(repository)
                 settingsStore.clearLock()
                 resetGuard()
                 session.unlock()

@@ -46,7 +46,17 @@ $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot'
 - 网络：仅 `INTERNET` + `POST_NOTIFICATIONS`（另有 WorkManager 合并权限）；`cleartextTrafficPermitted=false`。
 - `allowBackup=false`，数据提取规则排除数据库与偏好。
 
-## 快捷记账与大字简洁模式（2.1.0 候选）
+## 暖纸刻度（2.2.0 候选）
+
+- 首页、流水、快捷记账、统计和大字简洁模式使用同一套暖纸／墨灰设计。底栏使用轻量半透明材质，无实时模糊；「我的 → 设置 → 减少透明效果」可切换为实色。
+- 底栏「＋」直接打开支出；支持转到详细记账。保存成功默认返回来源，首页提示提供「查看流水」动作。
+- DESIGN.md 记录色板和动效约定；签名 APK 与验收范围见 2.2.0 候选版说明。
+
+## 手机字体（2.2.1 候选）
+
+「我的 → 设置 → 外观 → 字体」可切换手机系统字体和本地字体。首次启动使用系统字体；导入有使用权限的 TTF 或 OTF 后立即启用，选择会保留。字体仅保存在本机，不进账本备份或安装包。
+
+## 快捷记账与大字简洁模式
 
 - 「我的 → 设置 → 大字简洁模式」切换首页；简洁首页仍保留流水、全部功能和设置入口。
 - 「我的 → 设置 → 添加桌面记账小组件」由系统确认添加。也可从桌面小组件列表添加「简账 · 记支出」。
@@ -57,5 +67,7 @@ $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot'
 ## 文档
 
 - `RELEASE.md`：稳定发布记录。
+- `docs/RELEASE-2.2.1-CANDIDATE.md`：字体切换候选版。
+- `docs/RELEASE-2.2.0-CANDIDATE.md`：暖纸刻度候选版产物与验收范围。
 - `docs/RELEASE-2.1.0-CANDIDATE.md`：2.1.0 候选版产物与验收范围。
 - `docs/LEGACY-FEATURES.md`：旧版功能逐项对照。

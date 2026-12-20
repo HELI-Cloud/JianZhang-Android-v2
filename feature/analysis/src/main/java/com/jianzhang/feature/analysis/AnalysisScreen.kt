@@ -1,260 +1,114 @@
 package com.jianzhang.feature.analysis
+import androidx.core.net.toUri
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.jianzhang.core.common.Dates
-import com.jianzhang.core.designsystem.GlassPrimaryButton
-import com.jianzhang.core.designsystem.Jz
-import com.jianzhang.core.designsystem.JzDivider
-import com.jianzhang.core.designsystem.JzOutlinedButton
-import com.jianzhang.core.designsystem.PageHeader
-import com.jianzhang.core.designsystem.SectionTitle
-import com.jianzhang.core.model.AiFocus
+import com.jianzhang.core.designsystem.*
 import com.jianzhang.core.model.AiRange
+import java.time.YearMonth
 
 @Composable
-fun AnalysisScreen(
-    onBack: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
-    viewModel: AnalysisViewModel = hiltViewModel(),
-) {
+fun AnalysisScreen(onBack:()->Unit={},onOpenSettings:()->Unit={},viewModel:AnalysisViewModel=hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val clipboard = LocalClipboardManager.current
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 46.dp),
-    ) {
-        item {
-            Column(Modifier.padding(horizontal = Jz.space.page)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
-                    PageHeader("AI 分析", "只发送汇总数据，不发送账户名", modifier = Modifier.weight(1f))
-                }
-                JzDivider()
+    val ready=settings.aiApiKey.isNotBlank() && settings.aiModel.isNotBlank() && settings.aiEndpoint.isNotBlank()
+    val c=Jz.colors
+    val list=rememberLazyListState()
+    val host=settings.aiEndpoint.toUri().host.orEmpty()
+    LaunchedEffect(settings.aiEndpoint) { viewModel.bindEndpoint(settings.aiEndpoint) }
+    LaunchedEffect(state.history,state.loading,state.error) {
+        if(state.history.isNotEmpty() || state.loading || state.error!=null)
+            list.scrollToItem((state.history.size*2+if(state.loading || state.error!=null) 1 else 0).coerceAtLeast(0))
+    }
+    val send:()->Unit={if(ready)viewModel.analyze() else onOpenSettings()}
+    Column(Modifier.fillMaxSize().mist().safeDrawingPadding().imePadding().padding(horizontal=14.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            GlassBack(onBack)
+            Column(Modifier.weight(1f)) {
+                Text("小简",style=MaterialTheme.typography.titleLarge,color=c.ink)
+                Text(if(ready) settings.aiModel else "尚未设置 API",fontSize=12.sp,color=c.ink2,maxLines=1)
             }
+            IconButton({viewModel.clearResult()}){Icon(Icons.Filled.Add,"新对话")}
+            IconButton(onOpenSettings,enabled=!state.loading){Icon(Icons.Filled.Settings,"设置 API")}
         }
-
-        if (settings.aiApiKey.isBlank()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(12.dp),
+            contentPadding=PaddingValues(vertical=12.dp)) {
             item {
-                Column(Modifier.padding(horizontal = Jz.space.page)) {
-                    Spacer(Modifier.height(18.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Jz.colors.surface)
-                            .border(1.dp, Jz.colors.lineHard)
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.Info, contentDescription = null, tint = Jz.colors.accent)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("尚未配置 AI", style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink)
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                "填写接口地址、模型和 API Key 后即可分析。Key 加密保存在本机。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Jz.colors.ink3,
-                            )
-                        }
+                if(state.history.isEmpty() && !state.loading && state.error==null) {
+                    Column(Modifier.fillMaxWidth().studioSurface(true).padding(20.dp)) {
+                        AiChatMark(c.accent)
+                        Spacer(Modifier.height(14.dp))
+                        Text("你好，我是小简",style=MaterialTheme.typography.headlineMedium)
+                        Text("直接输入问题。要分析消费，请先在下方开启账本汇总。",color=c.ink2)
+                        if(!ready) Button(onOpenSettings,Modifier.padding(top=12.dp)){Text("设置 API")}
                     }
-                    Spacer(Modifier.height(10.dp))
-                    JzOutlinedButton("打开设置", onOpenSettings, Modifier.fillMaxWidth())
-                }
+                    listOf("这个月哪类花得最多？","如何安排下个月的预算？","帮我制定一个储蓄计划").forEach { q->
+                        TextButton({viewModel.setPrompt(q)}){Text(q)}
+                    }
+                } else Text(if(state.history.isEmpty()) "小简" else "小简 · 长按回答可复制",color=c.ink2,fontSize=12.sp)
             }
-        }
-
-        item {
-            Column(Modifier.padding(horizontal = Jz.space.page)) {
-                SectionTitle("分析范围")
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Outlined.ChevronLeft,
-                        contentDescription = "上个月",
-                        tint = Jz.colors.ink3,
-                        modifier = Modifier.size(22.dp).clickable(onClick = viewModel::previousMonth),
-                    )
-                    Text(
-                        Dates.cnMonth(state.month),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Jz.colors.ink2,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        Icons.Outlined.ChevronRight,
-                        contentDescription = "下个月",
-                        tint = if (state.month < java.time.YearMonth.now()) Jz.colors.ink3 else Jz.colors.ink.copy(alpha = 0.18f),
-                        modifier = Modifier.size(22.dp).clickable(
-                            enabled = state.month < java.time.YearMonth.now(),
-                            onClick = viewModel::nextMonth,
-                        ),
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiRange.entries.forEach { range ->
-                        Chip(range.label, state.range == range) { viewModel.setRange(range) }
-                    }
-                }
-
-                SectionTitle("分析重点")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiFocus.entries.forEach { focus ->
-                        Chip(focus.label, state.focus == focus) { viewModel.setFocus(focus) }
-                    }
-                }
-
-                SectionTitle("补充问题（可选）")
-                OutlinedTextField(
-                    value = state.prompt,
-                    onValueChange = viewModel::setPrompt,
-                    placeholder = { Text("例如：这个月哪类支出最值得削减？") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(16.dp))
-                if (state.loading) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassPrimaryButton("取消", viewModel::cancel, Modifier.weight(1f))
-                        JzOutlinedButton("分析中…", {}, Modifier.weight(1f))
-                    }
-                } else {
-                    GlassPrimaryButton("开始分析", viewModel::analyze, Modifier.fillMaxWidth())
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "数据仅在本机汇总后发送给你配置的 AI 服务；账户名不会发送。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Jz.colors.ink3,
-                )
+            items(state.history.size*2){ i ->
+                val pair=state.history[i/2]
+                Bubble(if(i%2==0) pair.first else pair.second,i%2==0)
             }
-        }
-
-        state.error?.let { message ->
-            item {
-                Column(Modifier.padding(horizontal = Jz.space.page)) {
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Jz.colors.surface)
-                            .border(1.dp, Jz.colors.expense.copy(alpha = 0.4f))
-                            .padding(14.dp),
-                    ) {
-                        Text(message, style = MaterialTheme.typography.bodyMedium, color = Jz.colors.expense)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = viewModel::clearError) { Text("关闭提示") }
-                }
+            if(state.loading) item {
+                Bubble(state.pending,true)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=14.dp))
+                Text("小简正在回答…",color=c.ink2)
             }
+            state.error?.let { message -> item {
+                Text(message,color=c.expense)
+                TextButton(send){Text("重试")}
+            } }
         }
-
-        if (state.result.isNotBlank()) {
-            item {
-                Column(Modifier.padding(horizontal = Jz.space.page)) {
-                    SectionTitle(
-                        title = "分析结果",
-                        right = null,
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = Jz.colors.accent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "${settings.aiModel} · ${state.result.length} 字",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Jz.colors.ink3,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            Icons.Outlined.ContentCopy,
-                            contentDescription = "复制结果",
-                            tint = Jz.colors.ink2,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clickable { clipboard.setText(AnnotatedString(state.result)) },
-                        )
-                    }
-                    SelectionContainer {
-                        Text(
-                            state.result,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Jz.colors.ink,
-                            fontFamily = FontFamily.SansSerif,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Jz.colors.surface)
-                                .border(1.dp, Jz.colors.line)
-                                .padding(16.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    JzOutlinedButton("清空结果", viewModel::clearResult)
-                }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("附带账本汇总",fontSize=13.sp,color=c.ink2,modifier=Modifier.weight(1f))
+            Switch(state.includeLedger,{viewModel.scope(it)},enabled=!state.loading,modifier=Modifier.padding(horizontal=6.dp))
+            if(state.includeLedger) MonthControl(state.month,{viewModel.scope(true,month=state.month.minusMonths(1))},
+                {viewModel.scope(true,month=state.month.plusMonths(1))})
+        }
+        if(state.includeLedger) {
+            StudioOptions(AiRange.entries.map {it.label},state.range.ordinal){ viewModel.scope(true,AiRange.entries[it]) }
+        }
+        Text((if(ready) "发送至 $host · " else "")+
+            (if(state.includeLedger)"问题、近期对话、收支分类与预算汇总" else "仅发送问题和近期对话")+
+            (if(state.history.isEmpty()) "" else " · 切换范围清空对话"),color=c.ink2,fontSize=11.sp)
+        Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+            OutlinedTextField(state.prompt,viewModel::setPrompt,modifier=Modifier.weight(1f),
+                enabled=!state.loading,placeholder={Text("输入问题…")},maxLines=4,
+                shape=RoundedCornerShape(22.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),
+                keyboardActions=KeyboardActions(onSend={send()}))
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(onClick={if(state.loading)viewModel.cancel() else send()},
+                enabled=state.loading || state.prompt.isNotBlank()) {
+                Icon(if(state.loading) Icons.Filled.Stop else Icons.Filled.ArrowUpward,if(state.loading)"停止" else "发送")
             }
         }
     }
 }
 
-@Composable
-private fun Chip(label: String, active: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .background(if (active) Jz.colors.accent else Jz.colors.surface, RoundedCornerShape(0.dp))
-            .border(1.dp, if (active) Jz.colors.accent else Jz.colors.line, RoundedCornerShape(0.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (active) Jz.colors.onAccent else Jz.colors.ink2,
-        )
+@Composable private fun Bubble(text:String,user:Boolean) {
+    val c=Jz.colors
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user) Arrangement.End else Arrangement.Start) {
+        SelectionContainer(Modifier.fillMaxWidth(if(user) .84f else .96f).clip(RoundedCornerShape(18.dp))
+            .background(if(user)c.action else c.surface).padding(14.dp)) {
+            Text(text,color=if(user)c.onAction else c.ink,lineHeight=24.sp)
+        }
     }
 }

@@ -146,13 +146,28 @@ data class NetWorth(
     val totalCents: Long,
 )
 
+enum class AppTypeface(val preference: String) {
+    SYSTEM("system"),
+    LOCAL("local");
+
+    companion object {
+        fun fromPreference(value: String?, preferredDefault: AppTypeface = SYSTEM): AppTypeface =
+            when (value) {
+                SYSTEM.preference -> SYSTEM
+                LOCAL.preference -> LOCAL
+                else -> preferredDefault
+            }
+    }
+}
+
 data class AppSettings(
     val lockEnabled: Boolean = false,
+    val showWidgetFigures:Boolean=false,
     val lockHash: String = "",
     val lockSalt: String = "",
-    val themeMode: String = "dark",
+    val themeMode: String = "system",
     val fontScale: Float = 1f,
-    val fontFamily: String = "default",
+    val typeface: AppTypeface = AppTypeface.SYSTEM,
     val defaultAccountId: Long? = null,
     val defaultType: TxnType = TxnType.EXPENSE,
     val rememberLastCategory: Boolean = true,
@@ -176,6 +191,8 @@ data class AppSettings(
     val backupReminder: Boolean = true,
     val lastBackupAtEpochMillis: Long = 0L,
     val simpleMode: Boolean = false,
+    val reduceTransparency: Boolean = false,
+    val effects: Int = 1,
     val lastExpenseCategoryId: Long? = null,
     val lastIncomeCategoryId: Long? = null,
     val lastExpenseAccountId: Long? = null,
@@ -227,6 +244,7 @@ data class ReminderItem(
     val route: String,
     val ruleId: Long? = null,
     val confirmable: Boolean = false,
+    val occurrence: LocalDate? = null,
 )
 
 data class CsvRow(

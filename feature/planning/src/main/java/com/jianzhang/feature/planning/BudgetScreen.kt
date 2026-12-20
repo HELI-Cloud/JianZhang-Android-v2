@@ -1,5 +1,15 @@
 package com.jianzhang.feature.planning
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,13 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronLeft
@@ -35,12 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jianzhang.core.common.Dates
 import com.jianzhang.core.common.Money
+import com.jianzhang.core.designsystem.AtlasLazyScreen
 import com.jianzhang.core.designsystem.AmountText
 import com.jianzhang.core.designsystem.EmptyState
 import com.jianzhang.core.designsystem.GaugeBar
@@ -65,22 +73,27 @@ fun BudgetScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editCategoryId by remember { mutableStateOf<Long?>(null) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    AtlasLazyScreen(
+        detail = true, onBack = onBack,
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
+                    GlassBack(onBack)
                     PageHeader(
                         title = "预算",
                         subtitle = "给每个月一条可执行的线",
                         modifier = Modifier.weight(1f),
                     )
                 }
+                StudioSummary("${budget.month} · 预算余量",
+                    if(budget.totalBudgetCents>0) "¥"+com.jianzhang.core.common.Money.format(budget.remaining) else "尚未设置额度",
+                    when {
+                        budget.remaining<0 && budget.totalBudgetCents>0 -> "支出超过本月预算"
+                        budget.month==java.time.YearMonth.now() && budget.totalBudgetCents>0 -> "每日可用参考 ¥"+com.jianzhang.core.common.Money.format(budget.remaining/(budget.month.lengthOfMonth()-java.time.LocalDate.now().dayOfMonth+1))
+                        else -> "按月管理总额与分类限额"
+                    },progress = budget.progress)
                 JzDivider()
                 Spacer(Modifier.height(14.dp))
                 Row(
@@ -112,35 +125,32 @@ fun BudgetScreen(
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Spacer(Modifier.height(16.dp))
-                Column(Modifier.fillMaxWidth().background(Jz.colors.surface).padding(16.dp)) {
-                    Text("本月总预算", style = MaterialTheme.typography.labelSmall, color = Jz.colors.ink3)
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            "¥" + Money.format(budget.totalBudgetCents),
-                            style = MaterialTheme.typography.displayMedium,
-                            color = Jz.colors.ink,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                GlassGroup {
+                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(15.dp)) {
+                        val progress=if(budget.totalBudgetCents>0) budget.progress else 0f
+                        Box(Modifier.weight(1f).aspectRatio(1f),contentAlignment=Alignment.Center) {
+                            val colors=Jz.colors
+                            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                                val w=size.width*.115f
+                                val radius=(size.width-w)/2
+                                val stroke=androidx.compose.ui.graphics.drawscope.Stroke(w,cap=androidx.compose.ui.graphics.StrokeCap.Round)
+                                drawCircle(colors.track,radius,style=stroke)
+                                drawArc(if(progress>1f) colors.expense else colors.ruler,-90f,360*progress.coerceIn(0f,1f),false,
+                                    androidx.compose.ui.geometry.Offset(w/2,w/2),androidx.compose.ui.geometry.Size(radius*2,radius*2),style=stroke)
+                            }
+                            Text(if(budget.totalBudgetCents==0L) "—" else "%.1f%%".format(progress*100),style=MaterialTheme.typography.titleLarge,color=Jz.colors.ink)
+                        }
+                        Column(Modifier.weight(1.2f)) {
+                            Text("月度总预算",color=Jz.colors.ink2)
+                            MoneyLabel("¥"+Money.format(budget.totalBudgetCents).removeSuffix(".00"),style=MaterialTheme.typography.displaySmall)
+                            Spacer(Modifier.height(12.dp))
+                            Text(if(budget.remaining<0) "已超支" else "剩余",color=Jz.colors.ink2)
+                            MoneyLabel("¥"+Money.format(kotlin.math.abs(budget.remaining)).removeSuffix(".00"),style=MaterialTheme.typography.headlineMedium)
+                        }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    GaugeBar(
-                        progress = if (budget.totalBudgetCents > 0) budget.progress else 0f,
-                        over = budget.remaining < 0,
-                        ticks = 24,
-                        height = 18.dp,
-                    )
-                    Spacer(Modifier.height(7.dp))
-                    GaugeScale(listOf("0", "25%", "50%", "75%", "100%"))
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        MetricBlock("已支出", Money.format(budget.expenseCents), Jz.colors.expense)
-                        MetricBlock(
-                            "剩余",
-                            Money.format(kotlin.math.abs(budget.remaining)),
-                            if (budget.remaining < 0) Jz.colors.expense else Jz.colors.income,
-                        )
-                        MetricBlock("日均可用", Money.format(budget.dailyAvailable), Jz.colors.ink)
+                    Row(Modifier.fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.SpaceBetween) {
+                        MetricBlock("已支出",Money.format(budget.expenseCents),Jz.colors.ink)
+                        MetricBlock("日均可用",Money.format(budget.dailyAvailable),Jz.colors.ink)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -174,7 +184,7 @@ fun BudgetScreen(
                 val ratio = if (row.budgetCents > 0) row.spentCents.toFloat() / row.budgetCents else 0f
                 Row(
                     Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth().padding(horizontal=14.dp,vertical=2.dp).background(Jz.colors.surface,AtlasTokens.cardShape)
                         .clickable {
                             editCategoryId = row.categoryId
                             showEditor = true
@@ -182,10 +192,12 @@ fun BudgetScreen(
                         .padding(horizontal = Jz.space.page, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    CategoryMark(budget.categories.firstOrNull { it.id==row.categoryId }?.icon)
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(row.name, style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink)
                         Spacer(Modifier.height(8.dp))
-                        GaugeBar(progress = ratio, over = ratio > 1f, ticks = 16, height = 10.dp)
+                        GaugeBar(progress = ratio, over = ratio > 1f, ticks = 0, height = 10.dp)
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(horizontalAlignment = Alignment.End) {
@@ -233,7 +245,7 @@ fun BudgetScreen(
 private fun MetricBlock(label: String, value: String, color: androidx.compose.ui.graphics.Color) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = Jz.colors.ink3)
-        Text(value, style = MaterialTheme.typography.titleMedium, color = color, fontFamily = FontFamily.Monospace)
+        Text(value, style = MaterialTheme.typography.titleMedium, color = color, fontFamily = Jz.fontFamily)
     }
 }
 
@@ -249,6 +261,8 @@ private fun BudgetEditorDialog(
     var amount by remember { mutableStateOf(initialAmount) }
     var expanded by remember { mutableStateOf(false) }
     val selectedName = categories.firstOrNull { it.id == categoryId }?.name ?: "总预算"
+    val valid = amount.isBlank() || (Money.parseToCents(amount)?.let { it >= 0 } == true &&
+        amount.trim().matches(Regex("""[¥￥+]?(?:[0-9,]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})""")))
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -274,6 +288,7 @@ private fun BudgetEditorDialog(
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { amount = it },
+                    isError = !valid,
                     label = { Text("金额") },
                     prefix = { Text("¥") },
                     singleLine = true,
@@ -281,14 +296,14 @@ private fun BudgetEditorDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "留空或 0 表示取消这一项预算",
+                    if(valid) "留空或 0 表示取消这一项预算" else "请输入非负金额，最多两位小数",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Jz.colors.ink3,
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(categoryId, amount.ifBlank { "0" }) }) { Text("保存") }
+            TextButton(enabled=valid,onClick = { onSave(categoryId, amount.ifBlank { "0" }) }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )

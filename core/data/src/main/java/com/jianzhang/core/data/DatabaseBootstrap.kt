@@ -77,6 +77,19 @@ class DatabaseBootstrap @Inject constructor(
         return instance ?: throw IllegalStateException("数据库尚未准备完成")
     }
 
+    internal suspend fun bookFiles(): List<java.util.UUID> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        await()
+        context.databaseList().mapNotNull { file ->
+            val uuid = runCatching { java.util.UUID.fromString(file.removePrefix("book-").removeSuffix(".db")) }.getOrNull()
+            uuid?.takeIf { file == "book-$it.db" }
+        }
+    }
+
+    internal suspend fun openBook(id: java.util.UUID): AppDatabase {
+        await()
+        return AppDatabase.build(context,keyManager.passphrase(),id)
+    }
+
     private suspend fun initialize() = mutex.withLock {
         instance?.let {
             if (_state.value !is BootstrapState.Ready) {

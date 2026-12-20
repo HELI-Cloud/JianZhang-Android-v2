@@ -7,8 +7,12 @@ import com.jianzhang.core.database.AppDatabase
 import com.jianzhang.core.database.TransactionEntity
 import com.jianzhang.core.model.AccountKind
 import com.jianzhang.core.model.TxnType
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -17,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.YearMonth
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -77,6 +82,47 @@ class AccountBalanceRepositoryTest {
         val balance = repository.accountBalances.first().single { it.account.id == accountId }
         assertThat(balance.balanceCents).isEqualTo(50_000)
         assertThat(db.transactionDao().count()).isEqualTo(0)
+    }
+
+    @Test
+    fun `home account summary recent entries and six month trend all react to saves`() = runBlocking {
+        val month = YearMonth.of(2026, 12)
+        val id = repository.saveAccount(null, NewAccount("测试账户", AccountKind.BANK, 100_000))
+        data class Dashboard(val balance: Long, val expense: Long, val income: Long,
+            val recent: Set<Long>, val trendExpense: Long, val trendIncome: Long)
+        val changes = Channel<Dashboard>(Channel.BUFFERED)
+        val subscription = launch {
+            combine(
+                repository.accountBalances,
+                repository.observeSums(month),
+                repository.observeRecent(month, limit = 7),
+                repository.observeMonthlyAggregates(month.minusMonths(5).atDay(1).toString(), month.plusMonths(1).atDay(1).toString()),
+            ) { accounts, sums, recent, trend ->
+                val row = trend.singleOrNull { it.month == month }
+                Dashboard(accounts.single { it.account.id == id }.balanceCents, sums.expenseCents, sums.incomeCents,
+                    recent.map { it.txn.id }.toSet(), row?.expenseCents ?: 0L, row?.incomeCents ?: 0L)
+            }.collect { changes.send(it) }
+        }
+        try {
+            suspend fun await(expected: Dashboard) {
+                withTimeout(10_000) {
+                    while (changes.receive() != expected) { /* Queries may emit in different orders. */ }
+                }
+            }
+            await(Dashboard(100_000, 0, 0, emptySet(), 0, 0))
+            val purchase = NewTransaction(TxnType.EXPENSE, 2_500, null, id, date = month.atDay(6))
+            val expenseId = repository.saveTransaction(null, purchase)
+            await(Dashboard(97_500, 2_500, 0, setOf(expenseId), 2_500, 0))
+            val incomeId = repository.saveTransaction(null, NewTransaction(TxnType.INCOME, 4_000, null, id, date = month.atDay(7)))
+            await(Dashboard(101_500, 2_500, 4_000, setOf(expenseId, incomeId), 2_500, 4_000))
+            repository.saveTransaction(expenseId, purchase.copy(amountCents = 3_500))
+            await(Dashboard(100_500, 3_500, 4_000, setOf(expenseId, incomeId), 3_500, 4_000))
+            repository.deleteTransactions(listOf(expenseId))
+            await(Dashboard(104_000, 0, 4_000, setOf(incomeId), 0, 4_000))
+        } finally {
+            subscription.cancel()
+            changes.cancel()
+        }
     }
 
     @Test

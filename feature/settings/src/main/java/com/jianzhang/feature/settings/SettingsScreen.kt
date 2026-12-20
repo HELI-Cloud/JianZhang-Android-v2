@@ -1,7 +1,19 @@
 package com.jianzhang.feature.settings
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jianzhang.core.designsystem.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,13 +57,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jianzhang.core.data.BackupCrypto
+import com.jianzhang.core.designsystem.AtlasLazyScreen
 import com.jianzhang.core.designsystem.categoryGlyph
 import com.jianzhang.core.designsystem.categoryGlyphs
 import com.jianzhang.core.designsystem.GlassPrimaryButton
@@ -60,12 +76,14 @@ import com.jianzhang.core.designsystem.JzDivider
 import com.jianzhang.core.designsystem.JzOutlinedButton
 import com.jianzhang.core.designsystem.PageHeader
 import com.jianzhang.core.designsystem.SectionTitle
+import com.jianzhang.core.model.AppTypeface
 import com.jianzhang.core.model.Category
 import com.jianzhang.core.model.TxnType
 import java.time.LocalDate
 
 @Composable
 fun SettingsScreen(
+    aiOnly:Boolean=false,
     onBack: () -> Unit = {},
     onOpenLock: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
@@ -79,6 +97,9 @@ fun SettingsScreen(
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val importPasswordError by viewModel.importPasswordError.collectAsStateWithLifecycle()
     val settings = state.settings
+    val localTypeface by viewModel.localTypeface.collectAsStateWithLifecycle()
+    val importingFont by viewModel.importingFont.collectAsStateWithLifecycle()
+    val fontFeedback by viewModel.fontFeedback.collectAsStateWithLifecycle()
 
     var manualWidgetHint by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
@@ -108,81 +129,50 @@ fun SettingsScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(viewModel::importBillStatement) }
 
+    val importFont = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::importFont) }
+
     val stamp = LocalDate.now().toString().replace("-", "")
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    var dataPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled=dataPage) { dataPage=false }
+    AtlasLazyScreen(
+        detail = true, onBack = onBack,
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
+        if(aiOnly) item {
+            Column(Modifier.padding(horizontal=Jz.space.page)) {
+                GlassBack(onBack)
+                PageHeader("小简 · API",subtitle = "支持 Chat Completions 格式，发送时才连接服务")
+                Column(Modifier.studioSurface().padding(16.dp)) {
+                AiSection(
+                    endpoint = settings.aiEndpoint,
+                    hasKey = settings.aiApiKey.isNotEmpty(),
+                    model = settings.aiModel,
+                    temperature = settings.aiTemperature,
+                    timeout = settings.aiTimeoutSeconds,
+                    onSave = viewModel::saveAi,
+                    onClearKey = viewModel::clearAiKey,
+                )
+                }
+            }
+        } else {
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Jz.colors.ink2)
-                    }
-                    PageHeader("设置", "外观、数据与安全", modifier = Modifier.weight(1f))
+                    GlassBack { if(dataPage) dataPage=false else onBack() }
+                    PageHeader(if(dataPage) "数据与备份" else "设置", subtitle = "外观、数据与安全", modifier = Modifier.weight(1f))
                 }
                 JzDivider()
             }
         }
         item {
             Column(Modifier.padding(horizontal = Jz.space.page)) {
-                SectionTitle("外观")
-                Label("主题")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Choice("深色", settings.themeMode == "dark") { viewModel.setTheme("dark") }
-                    Choice("浅色", settings.themeMode == "light") { viewModel.setTheme("light") }
-                    Choice("跟随系统", settings.themeMode == "system") { viewModel.setTheme("system") }
-                }
-                Spacer(Modifier.height(14.dp))
-                Label("字号")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Choice("小", settings.fontScale < 0.95f) { viewModel.setFontScale(0.9f) }
-                    Choice("标准", settings.fontScale in 0.95f..1.05f) { viewModel.setFontScale(1f) }
-                    Choice("大", settings.fontScale > 1.05f) { viewModel.setFontScale(1.15f) }
-                }
-                Spacer(Modifier.height(12.dp))
-                ToggleRow(
-                    "大字简洁模式", "首页只显示余额、本月支出和记账入口", settings.simpleMode, viewModel::setSimpleMode,
-                )
-                SectionTitle("快捷记账")
-                ActionRow(
-                    "添加桌面记账小组件",
-                    if (manualWidgetHint) "在桌面长按空白处，打开「小组件」，搜索简账"
-                    else "点小组件，或长按简账图标选「记支出」",
-                ) { manualWidgetHint = !onPinQuickWidget() }
-                JzDivider()
-                SectionTitle("记账默认值")
-                Label("默认类型")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Choice("支出", settings.defaultType == TxnType.EXPENSE) { viewModel.setDefaultType(TxnType.EXPENSE) }
-                    Choice("收入", settings.defaultType == TxnType.INCOME) { viewModel.setDefaultType(TxnType.INCOME) }
-                }
-                Spacer(Modifier.height(14.dp))
-                DefaultAccountRow(
-                    accounts = state.accounts,
-                    selectedId = settings.defaultAccountId,
-                    onSelect = viewModel::setDefaultAccount,
-                )
-                ToggleRow("记住上次分类", "下一次记账自动选中", settings.rememberLastCategory, viewModel::setRememberCategory)
-                ToggleRow("金额显示正负号", "支出为负、收入为正", settings.showAmountSign, viewModel::setShowSign)
-                SectionTitle("分类")
-                Row(
-                    Modifier.fillMaxWidth().clickable { showCategories = true }.padding(vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("管理分类", style = MaterialTheme.typography.titleMedium, color = Jz.colors.ink)
-                        Text(
-                            "共 ${state.categories.size} 个分类",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Jz.colors.ink3,
-                        )
-                    }
-                    Text("打开", style = MaterialTheme.typography.labelLarge, color = Jz.colors.accent)
-                }
-                JzDivider()
-                SectionTitle("数据")
+                if(dataPage) {
+                    StudioSummary("总账 · 数据与备份","本地保存","独立账本单独备份 · 恢复前先核对备份范围")
+                    Text("这里仅管理总账与共享项目。独立账本请在财务中心 → 项目 → 独立账本中分别备份。",color=Jz.colors.ink2)
+                    GlassGroup { Column(Modifier.padding(horizontal=12.dp)) {
                 ActionRow("导出加密备份", "AES-256-GCM · 需要设置口令") {
                     showEncryptedExport = true
                 }
@@ -201,10 +191,88 @@ fun SettingsScreen(
                 ActionRow("导入支付宝 / 微信账单", "直接解析官方 CSV，重复记录自动跳过") {
                     importBill.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
                 }
-                ActionRow("清空全部数据", "不可撤销，会恢复默认分类", danger = true) {
+                ActionRow("清空总账数据", "不可撤销，会恢复默认分类", danger = true) {
                     confirmReset = true
                 }
-                SectionTitle("AI 分析")
+                    } }
+                } else {
+                    SectionTitle("外观")
+                    ThemeShelf(settings.themeMode,viewModel::setTheme)
+                    GlassGroup {
+                        GlassDisclosure("主题", Icons.Filled.LightMode, CategoryTone.Violet) {
+                Label("动效 · 高级模式启用钱包倾斜反光")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("节能", "标准", "高级").forEachIndexed { index, label ->
+                        Choice(label, settings.effects == index) { viewModel.setEffects(index) }
+                    }
+                }
+                Label("跟随系统深浅色")
+                Row {
+                    Choice("跟随系统", settings.themeMode == "system") { viewModel.setTheme("system") }
+                }
+                Spacer(Modifier.height(14.dp))
+                        }
+                        GlassDisclosure("字体", Icons.Filled.TextFields, CategoryTone.Blue) {
+                TypefaceSettings(
+                    mode = if (localTypeface != null) settings.typeface else AppTypeface.SYSTEM,
+                    localAvailable = localTypeface != null,
+                    busy = importingFont,
+                    feedback = fontFeedback,
+                    onSelect = viewModel::setTypeface,
+                    onImport = { importFont.launch(arrayOf("*/*")) },
+                )
+                Spacer(Modifier.height(12.dp))
+                        }
+                        GlassDisclosure("字号", Icons.Filled.FormatSize, CategoryTone.Blue) {
+                Label("字号")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Choice("小", settings.fontScale < 0.95f) { viewModel.setFontScale(0.9f) }
+                    Choice("标准", settings.fontScale in 0.95f..1.05f) { viewModel.setFontScale(1f) }
+                    Choice("大", settings.fontScale > 1.05f) { viewModel.setFontScale(1.15f) }
+                }
+                Spacer(Modifier.height(12.dp))
+                        }
+                        GlassDisclosure("显示选项", Icons.Filled.Tune, CategoryTone.Teal) {
+                ToggleRow(
+                    "大字简洁模式", "首页只显示余额、本月支出和记账入口", settings.simpleMode, viewModel::setSimpleMode,
+                )
+                ToggleRow(
+                    "减少透明效果", "底部导航使用不透明背景", settings.reduceTransparency, viewModel::setReduceTransparency,
+                )
+                        }
+                    }
+                    SectionTitle("记账")
+                    GlassGroup {
+                        GlassDisclosure("快捷记账",Icons.Filled.Bolt,CategoryTone.Green) {
+                ActionRow(
+                    "添加桌面记账小组件",
+                    if (manualWidgetHint) "在桌面长按空白处，打开「小组件」，搜索简账"
+                    else "点小组件，或长按简账图标选「记支出」",
+                ) { manualWidgetHint = !onPinQuickWidget() }
+                JzDivider()
+                        }
+                        GlassDisclosure("默认账户与记账偏好",Icons.Filled.AccountBalanceWallet,CategoryTone.Green) {
+                Label("默认类型")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Choice("支出", settings.defaultType == TxnType.EXPENSE) { viewModel.setDefaultType(TxnType.EXPENSE) }
+                    Choice("收入", settings.defaultType == TxnType.INCOME) { viewModel.setDefaultType(TxnType.INCOME) }
+                }
+                Spacer(Modifier.height(14.dp))
+                DefaultAccountRow(
+                    accounts = state.accounts,
+                    selectedId = settings.defaultAccountId,
+                    onSelect = viewModel::setDefaultAccount,
+                )
+                if(!settings.lockEnabled) ToggleRow("桌面显示总账数据","开启后桌面可见金额；启用应用锁时自动关闭",settings.showWidgetFigures,viewModel::widgetFigures)
+                else Text("已启用应用锁，桌面卡片隐藏金额。",color=Jz.colors.ink2)
+                ToggleRow("记住上次分类", "下一次记账自动选中", settings.rememberLastCategory, viewModel::setRememberCategory)
+                ToggleRow("金额显示正负号", "支出为负、收入为正", settings.showAmountSign, viewModel::setShowSign)
+                        }
+                        ActionRow("管理分类","共 ${state.categories.size} 个分类") { showCategories=true }
+                    }
+                    GlassGroup(Modifier.padding(top=18.dp)) {
+                        ActionRow("数据与备份","备份、恢复与账单导入") {dataPage=true}
+                        GlassDisclosure("小简 · API",Icons.Filled.AutoAwesome,CategoryTone.Violet) {
                 AiSection(
                     endpoint = settings.aiEndpoint,
                     hasKey = settings.aiApiKey.isNotEmpty(),
@@ -214,14 +282,17 @@ fun SettingsScreen(
                     onSave = viewModel::saveAi,
                     onClearKey = viewModel::clearAiKey,
                 )
-                SectionTitle("安全与关于")
+                        }
                 ActionRow("应用锁", if (settings.lockEnabled) "已开启" else "未开启") { onOpenLock() }
                 ActionRow("关于简账", "版本、许可与隐私") { onOpenAbout() }
+                    }
+                }
                 Spacer(Modifier.height(20.dp))
                 if (busy) {
                     Text("正在处理…", style = MaterialTheme.typography.labelSmall, color = Jz.colors.ink3)
                 }
             }
+        }
         }
     }
 
@@ -236,8 +307,8 @@ fun SettingsScreen(
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("清空全部数据") },
-            text = { Text("所有流水、账户、预算、标签和周期规则都会被删除，且无法恢复。") },
+            title = { Text("清空总账数据") },
+            text = { Text("总账及共享项目的流水、账户、预算、标签和周期规则会被删除，且无法恢复。独立账本不受影响。") },
             confirmButton = {
                 TextButton(onClick = { confirmReset = false; viewModel.resetAll() }) {
                     Text("确认清空", color = Jz.colors.expense)
@@ -409,13 +480,58 @@ private fun Label(text: String) {
 }
 
 @Composable
+private fun TypefaceSettings(
+    mode: AppTypeface,
+    localAvailable: Boolean,
+    busy: Boolean,
+    feedback: String?,
+    onSelect: (AppTypeface) -> Unit,
+    onImport: () -> Unit,
+) {
+    Label("字体")
+    Column(Modifier.selectableGroup()) {
+        AppTypeface.entries.forEach { option ->
+            val selected = mode == option
+            val enabled = !busy && (option == AppTypeface.SYSTEM || localAvailable)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(selected = selected, enabled = enabled, role = Role.RadioButton,
+                        onClick = { onSelect(option) })
+                    .padding(horizontal = 2.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = selected, onClick = null, enabled = enabled)
+                Spacer(Modifier.width(10.dp))
+                Text(if (option == AppTypeface.SYSTEM) "手机系统字体" else "本地字体",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (enabled) Jz.colors.ink else Jz.colors.ink3,
+                    modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(when {
+            busy -> "正在导入…"
+            localAvailable -> "更换本地字体"
+            else -> "导入本地字体"
+        })
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        feedback ?: "选择你有权使用的 TTF 或 OTF 字体（如苹方）。导入后立即启用，仅保存在这台手机。",
+        style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink2,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+@Composable
 private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
         color = if (selected) Jz.colors.onAccent else Jz.colors.ink2,
         modifier = Modifier
-            .background(if (selected) Jz.colors.accent else Jz.colors.surface)
+            .background(if (selected) Jz.colors.accent else Jz.colors.track,AtlasTokens.chipShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
@@ -436,7 +552,7 @@ private fun ToggleRow(title: String, caption: String, checked: Boolean, onChange
             Text(caption, style = MaterialTheme.typography.bodyMedium, color = Jz.colors.ink3)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(colors=SwitchDefaults.colors(checkedTrackColor=Color(0xFF30BF61)),checked = checked, onCheckedChange = null)
     }
     JzDivider()
 }
@@ -449,9 +565,19 @@ private fun ActionRow(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal=12.dp,vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val mark=when(title) {
+            "管理分类" -> Icons.Filled.Layers
+            "应用锁" -> Icons.Filled.Lock
+            "关于简账" -> Icons.Filled.Info
+            "清空总账数据" -> Icons.Filled.Delete
+            "导出加密备份" -> Icons.Filled.EnhancedEncryption
+            else -> if(title.startsWith("导入")) Icons.Filled.FileDownload else Icons.Filled.Cloud
+        }
+        GlassSymbol(mark,if(danger || title=="应用锁") Jz.colors.expense else Jz.colors.accent,34.dp)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 title,
@@ -501,7 +627,7 @@ private fun AiSection(
     model: String,
     temperature: Double,
     timeout: Int,
-    onSave: (String, String, String, String, String) -> Unit,
+    onSave: (String, String, String, String, String, () -> Unit) -> Unit,
     onClearKey: () -> Unit,
 ) {
     var endpointText by remember(endpoint) { mutableStateOf(endpoint) }
@@ -514,7 +640,7 @@ private fun AiSection(
         OutlinedTextField(
             value = endpointText,
             onValueChange = { endpointText = it },
-            label = { Text("接口地址") },
+            label = { Text("HTTPS 接口地址") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -529,6 +655,8 @@ private fun AiSection(
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = keyText,
+            visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),
             onValueChange = { keyText = it },
             label = { Text(if (hasKey) "API Key（已保存，留空不修改）" else "API Key") },
             singleLine = true,
@@ -553,8 +681,11 @@ private fun AiSection(
         }
         Spacer(Modifier.height(12.dp))
         GlassPrimaryButton(
-            "保存 AI 配置",
-            onClick = { onSave(endpointText, keyText, modelText, tempText, timeoutText) },
+            "保存 小简配置",
+            onClick = { val submitted = keyText
+                onSave(endpointText, submitted, modelText, tempText, timeoutText) {
+                    if (keyText == submitted) keyText = ""
+                } },
         )
         if (hasKey) {
             Spacer(Modifier.height(8.dp))
@@ -679,7 +810,7 @@ private fun CategoryDialog(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("删除分类") },
-            text = { Text("「${category.name}」下的流水会变成未分类，不会删除流水。") },
+            text = { Text("「${category.name}」下的流水和周期规则将变为未分类，该分类的各月预算将移除。不会删除流水。") },
             confirmButton = {
                 TextButton(onClick = { onDelete(category); pendingDelete = null }) {
                     Text("删除", color = Jz.colors.expense)

@@ -37,6 +37,7 @@ sealed interface LedgerEntry {
 }
 
 data class LedgerUiState(
+    val day: LocalDate? = null,
     val month: YearMonth = YearMonth.now(),
     val type: TxnType? = null,
     val transfersOnly: Boolean = false,
@@ -55,6 +56,7 @@ data class LedgerUiState(
 )
 
 private data class Filter(
+    val day: LocalDate?,
     val month: YearMonth,
     val type: TxnType?,
     val transfersOnly: Boolean,
@@ -73,9 +75,9 @@ private data class FilterBundle(
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class LedgerViewModel @Inject constructor(
-    private val repository: LedgerRepository,
+    @com.jianzhang.core.data.ForegroundLedger private val repository: LedgerRepository,
 ) : ViewModel() {
-    private val month = MutableStateFlow(YearMonth.now())
+    private val period = MutableStateFlow(LedgerPeriod(YearMonth.now()))
     private val type = MutableStateFlow<TxnType?>(null)
     private val transfersOnly = MutableStateFlow(false)
     private val account = MutableStateFlow<Long?>(null)
@@ -86,8 +88,8 @@ class LedgerViewModel @Inject constructor(
 
     private val typeOrTransfer = combine(type, transfersOnly) { type, only -> type to only }
 
-    private val filter = combine(month, typeOrTransfer, account, tag, query.debounce(220)) { month, type, account, tag, query ->
-        Filter(month, type.first, type.second, account, tag, query.trim())
+    private val filter = combine(period, typeOrTransfer, account, tag, query.debounce(220)) { month, type, account, tag, query ->
+        Filter(month.day, month.month, type.first, type.second, account, tag, query.trim())
     }
 
     /**
@@ -99,7 +101,7 @@ class LedgerViewModel @Inject constructor(
         if (f.transfersOnly) {
             return@flatMapLatest flowOf(PagingData.empty<LedgerEntry>())
         }
-        val (start, end) = Dates.monthRange(f.month)
+        val (start, end) = LedgerPeriod(f.month, f.day).bounds()
         repository.filteredPager(start, end, f.type, f.accountId, f.tagId, f.query)
             .map { paging ->
                 val entries: PagingData<LedgerEntry> = paging.map { row -> LedgerEntry.Row(row) }
@@ -120,7 +122,7 @@ class LedgerViewModel @Inject constructor(
     }.cachedIn(viewModelScope)
 
     private val bundle = filter.flatMapLatest { f ->
-        val (start, end) = Dates.monthRange(f.month)
+        val (start, end) = LedgerPeriod(f.month, f.day).bounds()
         combine(
             repository.observeFilteredSums(start, end, f.type, f.accountId, f.tagId, f.query),
             repository.observeFilteredCount(start, end, f.type, f.accountId, f.tagId, f.query),
@@ -131,7 +133,7 @@ class LedgerViewModel @Inject constructor(
                 summary = summary,
                 count = count,
                 dailyExpense = daily.filter { it.amountCents > 0 }.associate { Dates.iso(it.date) to it.amountCents },
-                transfers = transfers,
+                transfers = transfers.filter { f.day == null || it.date == f.day },
             )
         }
     }
@@ -144,6 +146,7 @@ class LedgerViewModel @Inject constructor(
         repository.tags,
     ) { f, b, accounts, categories, tags ->
         LedgerUiState(
+            day = f.day,
             month = f.month,
             type = f.type,
             transfersOnly = f.transfersOnly,
@@ -163,21 +166,30 @@ class LedgerViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LedgerUiState())
 
     fun setType(value: TxnType?) {
+        if(transfersOnly.value || type.value!=value) clearSelection()
         transfersOnly.value = false
         type.value = value
     }
 
     fun setTransfersOnly() {
+        clearSelection()
         type.value = null
         transfersOnly.value = true
     }
-    fun setAccount(value: Long?) { account.value = value }
-    fun setTag(value: Long?) { tag.value = value }
-    fun setQuery(value: String) { query.value = value }
-    fun previousMonth() { month.value = month.value.minusMonths(1) }
+    fun setAccount(value: Long?) { if(account.value!=value) clearSelection(); account.value = value }
+    fun setTag(value: Long?) { if(tag.value!=value) clearSelection(); tag.value = value }
+    fun setQuery(value: String) { if(query.value!=value) clearSelection(); query.value = value }
+    fun selectDay(day: LocalDate?) {
+        if (day == null || YearMonth.from(day) == period.value.month) {
+            val next = LedgerPeriod(period.value.month,day)
+            if(next!=period.value) clearSelection()
+            period.value=next
+        }
+    }
+    fun previousMonth() { clearSelection(); period.value = LedgerPeriod(period.value.month.minusMonths(1)) }
     fun nextMonth() {
-        val next = month.value.plusMonths(1)
-        if (next <= YearMonth.now()) month.value = next
+        val next = period.value.month.plusMonths(1)
+        if (next <= YearMonth.now()) { clearSelection(); period.value = LedgerPeriod(next) }
     }
 
     fun toggle(id: Long) {
@@ -185,6 +197,9 @@ class LedgerViewModel @Inject constructor(
     }
 
     fun clearSelection() { selected.value = emptySet() }
+
+    suspend fun detailTags(id: Long) = repository.tagIds(id)
+    suspend fun removeDetail(id: Long) = repository.deleteTransactions(setOf(id))
 
     suspend fun deleteSelected(): Int {
         val ids = selected.value

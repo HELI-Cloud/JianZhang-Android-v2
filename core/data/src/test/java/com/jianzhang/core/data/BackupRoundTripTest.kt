@@ -35,6 +35,173 @@ class BackupRoundTripTest {
         source.seedIfEmpty()
     }
 
+    @Test fun independentLedgerDoesNotLeakBalancesOrBudgets() = runBlocking {
+        target.seedIfEmpty()
+        val m = YearMonth.of(2026,12)
+        val account = source.saveAccount(null,NewAccount("出行",AccountKind.CASH,5000))
+        source.saveBudget(m,null,4200)
+        source.saveTransaction(null, NewTransaction(TxnType.EXPENSE,350,null,account,date=m.atDay(2)))
+        val here = source.bookPage("出行",m)
+        val other = target.bookPage("日常",m)
+        assertThat(here.accounts.single { it.account.id==account }.balanceCents).isEqualTo(4650L)
+        assertThat(here.limit).isEqualTo(4200L)
+        assertThat(here.summary.expenseCents).isEqualTo(350L)
+        assertThat(other.limit).isEqualTo(0L)
+        assertThat(other.accounts.none { it.account.name=="出行" }).isTrue()
+        assertThat(other.rows).isEmpty()
+    }
+
+    @Test fun encryptedCardSettingsAndHistoricalTotalsSurviveRestore() = runBlocking {
+        val m=YearMonth.of(2026,12)
+        val account=sourceDb.accountDao().firstActiveId()!!
+        source.putOption("card:$account","2|1234|拉丝|1")
+        source.putOption("masked","on")
+        source.saveTransaction(null,NewTransaction(TxnType.EXPENSE,1299,null,account,date=m.atEndOfMonth()))
+        source.saveTransaction(null,NewTransaction(TxnType.INCOME,10000,null,account,date=m.plusMonths(1).atDay(1)))
+        val backup=source.buildEncryptedBackup("test-only-pass")
+        target.importBackup(backup,true,"test-only-pass")
+        assertThat(targetDb.metaDao().get("suite:card:$account")).isEqualTo("2|1234|拉丝|1")
+        assertThat(targetDb.metaDao().get("suite:masked")).isEqualTo("on")
+        val page=target.bookPage("恢复",m)
+        assertThat(page.rows.size).isEqualTo(1)
+        assertThat(page.summary.netCents).isEqualTo(-1299L)
+    }
+
+    @Test fun receiptFollowsMergeAndDeletion() = runBlocking {
+        val row=NewTransaction(TxnType.EXPENSE,459,null,null)
+        source.saveWithReceipt(null,row,"img1|img2|img3")
+        target.seedIfEmpty()
+        target.saveTransaction(null,row.copy(amountCents=18))
+        target.importBackup(source.buildBackupJson(),false)
+        val id=targetDb.transactionDao().all().single{it.amountCents==459L}.id
+        assertThat(target.receipt(id)).isEqualTo("img1|img2|img3")
+        target.deleteTransactions(listOf(id))
+        assertThat(target.receipt(id)).isNull()
+    }
+
+    @Test fun failedAttachmentCannotLeavePartialTransaction() = runBlocking {
+        val row=NewTransaction(TxnType.EXPENSE,120,null,null)
+        assertThat(runCatching {source.saveWithReceipt(null,row,"a|b|c|d")}.isFailure).isTrue()
+        assertThat(runCatching {source.saveWithReceipt(null,row,"a".repeat(410001))}.isFailure).isTrue()
+        assertThat(source.transactionCount()).isEqualTo(0)
+    }
+
+    @Test fun goalLifecycleKeepsTransfersAndStopsRule() = runBlocking {
+        val a=source.saveAccount(null,NewAccount("甲",AccountKind.CASH,9000))
+        val b=source.saveAccount(null,NewAccount("乙",AccountKind.BANK,0))
+        source.putOption("goal:9","短途|3000|0")
+        source.configureSaving(9,a,b,700,1)
+        assertThat(source.runSavings()).isEqualTo(1)
+        source.editGoal(9,"长途",5000)
+        assertThat(sourceDb.metaDao().get("suite:goal:9")).isEqualTo("长途|5000|700")
+        val transfer=sourceDb.transferDao().all().single()
+        assertThat(runCatching {source.deleteAccount(a)}.isFailure).isTrue()
+        source.removeGoal(9)
+        assertThat(sourceDb.metaDao().get("suite:deposit:${transfer.id}")).isNull()
+        assertThat(sourceDb.transferDao().byId(transfer.id)).isNotNull()
+        assertThat(sourceDb.metaDao().savingRules()).isEmpty()
+    }
+
+    @Test fun archivingDisarmsSavingsAndKeepsOneActiveAccount() = runBlocking {
+        val a=source.saveAccount(null,NewAccount("甲",AccountKind.CASH,9000))
+        val b=source.saveAccount(null,NewAccount("乙",AccountKind.BANK,0))
+        source.putOption("goal:9","短途|3000|0")
+        source.configureSaving(9,a,b,700,1)
+        source.setAccountArchived(a,true)
+        assertThat(runCatching { source.saveTransfer(NewTransfer(a,b,500)) }.isFailure).isTrue()
+        assertThat(runCatching { source.saveTransaction(null,NewTransaction(TxnType.EXPENSE,100,null,a)) }.isFailure).isTrue()
+        source.setAccountArchived(a,false)
+        assertThat(source.runSavings()).isEqualTo(0)
+        sourceDb.accountDao().all().filter { it.id!=b }.forEach {source.setAccountArchived(it.id,true)}
+        assertThat(runCatching {source.setAccountArchived(b,true)}.isFailure).isTrue()
+    }
+
+    @Test fun savingsPostsOnceCapsAtGoalAndSurvivesShortMonths() = runBlocking {
+        val a=source.saveAccount(null,NewAccount("日常零钱",AccountKind.CASH,5000))
+        val b=source.saveAccount(null,NewAccount("备用金",AccountKind.BANK,0))
+        source.putOption("goal:77","旅行|2500|0")
+        source.configureSaving(77,a,b,1800,31)
+        val feb=LocalDate.of(2026,2,28)
+        assertThat(source.runSavings(feb.minusDays(1))).isEqualTo(0)
+        assertThat(source.runSavings(feb)).isEqualTo(1)
+        assertThat(source.runSavings(feb)).isEqualTo(0)
+        assertThat(source.runSavings(LocalDate.of(2026,3,31))).isEqualTo(1)
+        assertThat(sourceDb.transferDao().all().sumOf { it.amountCents }).isEqualTo(2500L)
+        assertThat(sourceDb.metaDao().get("suite:goal:77")).isEqualTo("旅行|2500|2500")
+        assertThat(source.transactionCount()).isEqualTo(0)
+        assertThat(source.runSavings(LocalDate.of(2026,4,30))).isEqualTo(0)
+        source.deleteTransfer(sourceDb.transferDao().all().single { it.amountCents==700L }.id)
+        assertThat(sourceDb.metaDao().get("suite:goal:77")).isEqualTo("旅行|2500|1800")
+    }
+
+    @Test fun savingsSkipsInsufficientFundsAndDoesNotRearmOnRestore() = runBlocking {
+        val a=source.saveAccount(null,NewAccount("支出账户",AccountKind.CASH,10))
+        val b=source.saveAccount(null,NewAccount("存入账户",AccountKind.BANK,0))
+        source.putOption("goal:55","旅行|2500|0")
+        source.configureSaving(55,a,b,100,1)
+        assertThat(source.runSavings()).isEqualTo(0)
+        target.importBackup(source.buildBackupJson(),true)
+        assertThat(targetDb.metaDao().get("suite:saving:55")).isNull()
+        assertThat(targetDb.metaDao().get("suite:goal:55")).isEqualTo("旅行|2500|0")
+    }
+
+    @Test fun preSuiteBackupRestoresWithoutInventingSettings() = runBlocking {
+        source.saveTransaction(null,NewTransaction(TxnType.EXPENSE,1250,null,null))
+        val old=org.json.JSONObject(source.buildBackupJson()).apply {remove("suite")}
+        target.importBackup(old.toString(),true)
+        assertThat(target.transactionCount()).isEqualTo(1)
+        assertThat(targetDb.metaDao().snapshot()).isEmpty()
+    }
+
+    @Test fun suiteRestoreAndBookMove() = runBlocking {
+        source.putOption("home", "2")
+        val a = source.saveTag(null, "账本·甲", "#123456")
+        val b = source.saveTag(null, "账本·乙", "#456789")
+        val id = source.saveTransaction(null, NewTransaction(TxnType.EXPENSE, 250, null, null, tagIds = listOf(a)))
+        source.moveBook(listOf(id), b)
+        assertThat(source.tagIds(id)).containsExactly(b)
+        target.importBackup(source.buildBackupJson(), true)
+        assertThat(targetDb.metaDao().get("suite:home")).isEqualTo("2")
+        assertThat(target.tagIds(id)).containsExactly(b)
+        Unit
+    }
+
+    @Test fun draftBatchRollsBack() = runBlocking {
+        val first = NewTransaction(TxnType.EXPENSE, 500, null, null)
+        assertThat(runCatching { source.saveDrafts(listOf(first, first.copy(amountCents = 0))) }.isFailure).isTrue()
+        assertThat(source.transactionCount()).isEqualTo(0)
+    }
+
+    @Test fun returnLimitIsAtomic() = runBlocking {
+        val id = source.saveTransaction(null, NewTransaction(TxnType.EXPENSE, 500, null, null))
+        val credit = source.receiveReturn(id, 300, true)
+        assertThat(runCatching { source.receiveReturn(id, 201, false) }.isFailure).isTrue()
+        source.deleteTransactions(listOf(credit))
+        source.receiveReturn(id, 500, false)
+        assertThat(source.transactionCount()).isEqualTo(2)
+    }
+
+    @Test fun mergeRemapsRefundWithoutOverwritingOptions() = runBlocking {
+        val id = source.saveTransaction(null, NewTransaction(TxnType.EXPENSE, 350, null, null))
+        source.receiveReturn(id, 220, false)
+        target.seedIfEmpty()
+        target.putOption("home", "3")
+        target.saveTransaction(null, NewTransaction(TxnType.INCOME, 125, null, null))
+        target.importBackup(source.buildBackupJson(), false)
+        val rows = targetDb.transactionDao().all()
+        val expense = rows.single { it.amountCents == 350L }
+        val income = rows.single { it.amountCents == 220L }
+        assertThat(targetDb.metaDao().get("suite:return:${income.id}")).isEqualTo(expense.id.toString())
+        assertThat(targetDb.metaDao().get("suite:home")).isEqualTo("3")
+    }
+
+    @Test fun invalidRefundSnapshotDoesNotReplaceData() = runBlocking {
+        target.putOption("home","1")
+        source.putOption("return:999","222")
+        assertThat(runCatching { target.importBackup(source.buildBackupJson(), true) }.isFailure).isTrue()
+        assertThat(targetDb.metaDao().get("suite:home")).isEqualTo("1")
+    }
+
     @After
     fun tearDown() {
         sourceDb.close()

@@ -4,6 +4,13 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class AiRequestPolicyTest {
+    @Test fun rejectsUnsafeOrAmbiguousAddresses() {
+        listOf("http://host", "https://u:p@host", "https://host?key=abc",
+            "https://host/api#x", "https://host:99999", "https:///v1").forEach {
+            assertThat(runCatching { AiRequestPolicy.normalizeEndpoint(it) }.isFailure).isTrue()
+        }
+    }
+
     @Test
     fun endpointAppendsChatCompletionsOnce() {
         assertThat(AiRequestPolicy.normalizeEndpoint("https://api.deepseek.com/"))

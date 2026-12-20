@@ -22,7 +22,9 @@ data class AnalysisUiState(
     val focus: AiFocus = AiFocus.SPENDING,
     val range: AiRange = AiRange.CURRENT_MONTH,
     val prompt: String = "",
-    val result: String = "",
+    val pending:String="",
+    val includeLedger:Boolean=false,
+    val history: List<Pair<String,String>> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
 )
@@ -30,6 +32,7 @@ data class AnalysisUiState(
 @HiltViewModel
 class AnalysisViewModel @Inject constructor(
     private val analyzer: AiAnalysisService,
+    @com.jianzhang.core.data.ForegroundLedger private val ledger: com.jianzhang.core.data.LedgerRepository,
     settingsStore: SettingsStore,
 ) : ViewModel() {
     val settings = settingsStore.settings.stateIn(
@@ -43,57 +46,46 @@ class AnalysisViewModel @Inject constructor(
 
     private var job: Job? = null
 
-    fun previousMonth() {
-        _state.value = _state.value.copy(month = _state.value.month.minusMonths(1))
+    private var endpoint: String? = null
+    fun bindEndpoint(value: String) {
+        if (endpoint != null && endpoint != value && (state.value.loading || state.value.history.isNotEmpty())) {
+            clearResult()
+        }
+        endpoint = value
     }
 
-    fun nextMonth() {
-        val next = _state.value.month.plusMonths(1)
-        if (next <= YearMonth.now()) _state.value = _state.value.copy(month = next)
+    private var requestId=0L
+    fun setPrompt(value:String){_state.value=state.value.copy(prompt=value.take(2000),error=null)}
+    fun scope(enabled:Boolean,range:AiRange=state.value.range,month:YearMonth=state.value.month){
+        if(state.value.loading || month>YearMonth.now() || month.year<1) return
+        if(enabled==state.value.includeLedger && range==state.value.range && month==state.value.month) return
+        _state.value=state.value.copy(includeLedger=enabled,range=range,month=month,history=emptyList(),pending="",error=null)
     }
-
-    fun setFocus(value: AiFocus) { _state.value = _state.value.copy(focus = value) }
-    fun setRange(value: AiRange) { _state.value = _state.value.copy(range = value) }
-    fun setPrompt(value: String) { _state.value = _state.value.copy(prompt = value.take(300)) }
-    fun clearError() { _state.value = _state.value.copy(error = null) }
-    fun clearResult() { _state.value = _state.value.copy(result = "") }
-
-    fun analyze() {
-        val snapshot = _state.value
-        if (snapshot.loading) return
-        job?.cancel()
-        job = viewModelScope.launch {
-            _state.value = _state.value.copy(loading = true, error = null)
+    fun clearResult(){
+        cancel()
+        _state.value=AnalysisUiState()
+    }
+    fun analyze(){
+        val snap=state.value
+        val text=snap.prompt.trim()
+        if(snap.loading || text.isEmpty()) return
+        val id=++requestId
+        _state.value=snap.copy(pending=text,prompt="",loading=true,error=null)
+        job=viewModelScope.launch {
             try {
-                val result = analyzer.analyze(
-                    focus = snapshot.focus,
-                    range = snapshot.range,
-                    month = snapshot.month,
-                    customQuestion = snapshot.prompt,
-                )
-                _state.value = _state.value.copy(result = result, loading = false)
-            } catch (cancel: CancellationException) {
-                _state.value = _state.value.copy(loading = false)
-                throw cancel
-            } catch (error: Throwable) {
-                // Throwable, not Exception: release-only LinkageError/OOM must
-                // become a visible message instead of a process crash.
-                Log.e(TAG, "AI analysis failed", error)
-                _state.value = _state.value.copy(
-                    loading = false,
-                    error = AiRequestPolicy.friendlyError(error),
-                )
+                val answer=analyzer.analyze(snap.focus,snap.range,snap.month,text,snap.history,snap.includeLedger)
+                if(id==requestId) _state.value=state.value.copy(history=(snap.history+(text to answer)).takeLast(60),
+                    loading=false,pending="")
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception) {
+                if(id==requestId) _state.value=state.value.copy(prompt=text,pending="",loading=false,error=AiRequestPolicy.friendlyError(e))
             }
         }
     }
-
-    fun cancel() {
+    fun cancel(){
+        requestId++
         job?.cancel()
-        job = null
-        _state.value = _state.value.copy(loading = false)
-    }
-
-    private companion object {
-        const val TAG = "AnalysisViewModel"
+        job=null
+        _state.value=state.value.copy(loading=false,prompt=state.value.pending.ifEmpty {state.value.prompt},pending="")
     }
 }

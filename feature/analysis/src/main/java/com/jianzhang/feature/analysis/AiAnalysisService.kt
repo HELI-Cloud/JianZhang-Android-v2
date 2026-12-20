@@ -22,6 +22,8 @@ interface AiAnalysisService {
         range: AiRange,
         month: YearMonth,
         customQuestion: String,
+        history: List<Pair<String,String>> = emptyList(),
+        includeLedger:Boolean = false,
     ): String
 }
 
@@ -29,6 +31,5 @@ interface AiAnalysisService {
 @InstallIn(SingletonComponent::class)
 abstract class AnalysisModule {
     @Binds
-    @Singleton
-    abstract fun bindAiAnalysisService(impl: AiAnalyzer): AiAnalysisService
+        abstract fun bindAiAnalysisService(impl: AiAnalyzer): AiAnalysisService
 }

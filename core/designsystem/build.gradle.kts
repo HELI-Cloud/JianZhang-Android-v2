@@ -9,6 +9,6 @@ android {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:common"))
-    implementation(libs.haze)
     implementation(libs.androidx.core.ktx)
+    testImplementation(libs.junit)
 }
