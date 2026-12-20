@@ -84,7 +84,7 @@ class R2RenderTest {
         val studio=StudioModel(repo,books)
         val settings=SettingsViewModel(context,repo,prefs,LocalTypefaceStore(context))
         try {
-        for(theme in 0..2) for(screen in 0..22) {
+        for(theme in 0..2) for(screen in 0..23) {
             val controller=Robolectric.buildActivity(ComponentActivity::class.java)
             controller.get().setTheme(R.style.Theme_JianZhang)
             val background=android.util.TypedValue()
@@ -108,6 +108,7 @@ class R2RenderTest {
                                 9 -> ReminderScreen(viewModel=plan)
                                 10 -> SettingsScreen(viewModel=settings)
                                 11 -> AnalysisScreen(viewModel=analysis)
+                                23 -> AboutScreen()
                                 18 -> SettingsScreen(viewModel=settings,aiOnly=true)
                                 19 -> AnalysisScreen(viewModel=sampleChat)
                                 20 -> FinanceStudio("外币",{},{},studio)
@@ -198,6 +199,17 @@ class R2RenderTest {
                 check(model.selected.value.isEmpty())
             }
         } finally {db.close()}
+    }
+
+    @Test fun renderLauncherIcon() {
+        val context=RuntimeEnvironment.getApplication()
+        val icon=requireNotNull(context.getDrawable(R.mipmap.ic_jz))
+        check(icon is android.graphics.drawable.AdaptiveIconDrawable)
+        val bitmap=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
+        icon.setBounds(0,0,512,512)
+        icon.draw(Canvas(bitmap))
+        val folder=File("build/r2-components").apply { mkdirs() }
+        File(folder,"launcher.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
     }
 
     @Test fun validateQuoteAndCurrencyPair() {

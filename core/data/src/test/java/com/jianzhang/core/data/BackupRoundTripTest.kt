@@ -208,6 +208,29 @@ class BackupRoundTripTest {
         targetDb.close()
     }
 
+    // Frozen DDL from f02fd75. Exercise an actual reopen, not a backup export/import.
+    @Test fun reopenLegacyV4WithoutRecreatingLedger() = runBlocking {
+        val context=RuntimeEnvironment.getApplication()
+        val name=AppDatabase.NAME
+        val ddl=requireNotNull(javaClass.getResourceAsStream("/legacy-v4.sql"))
+        context.openOrCreateDatabase(name,0,null).use { sql ->
+            ddl.bufferedReader().useLines { lines -> lines.filter { it.isNotBlank() }.forEach { sql.execSQL(it) } }
+        }
+        assertThat(runCatching { DatabaseKeyManager.requireNewStore(context) }.isFailure).isTrue()
+        val db=Room.databaseBuilder(context,AppDatabase::class.java,name).allowMainThreadQueries().build()
+        try {
+            val repo=LedgerRepository(db)
+            repo.seedIfEmpty()
+            assertThat(db.transactionDao().byId(91)!!.note).isEqualTo("旧账午餐")
+            assertThat(db.accountDao().activityCents(71)).isEqualTo(-3259L)
+            assertThat(db.accountDao().activityCents(72)).isEqualTo(2000L)
+            assertThat(db.budgetDao().total("2026-02")!!.amountCents).isEqualTo(50000L)
+            assertThat(db.metaDao().get("suite:card:72")).isEqualTo("2|1234|拉丝|1")
+            repo.saveTransaction(null,NewTransaction(TxnType.INCOME,1500,null,71))
+            assertThat(db.transactionDao().count()).isEqualTo(2)
+        } finally { db.close() }
+    }
+
     private fun newDb(): AppDatabase = Room.inMemoryDatabaseBuilder(
         RuntimeEnvironment.getApplication(),
         AppDatabase::class.java,

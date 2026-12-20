@@ -1,6 +1,8 @@
-# 简账 Android v2
+# 简账 Android 3.0.0
 
-本地优先的个人记账应用。1.0 是旧版 0.6.1 的底层重构与视觉重做：沿用 `com.jianzhang.app` 与原签名，可覆盖安装并原地迁移旧数据。
+本地优先的个人记账应用。正式包 com.jianzhang.app，版本 3.0.0（55），Android 8.0 及以上。支持浮光、纸境、极夜、独立账本与小简分析。详见 [更新日志与升级说明](RELEASE.md)。
+
+正式安装包：`dist/release/3.0.0-v55/jianzhang-3.0.0-v55-release.apk`。
 
 ## 技术栈
 

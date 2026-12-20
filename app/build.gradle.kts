@@ -13,7 +13,7 @@ android {
     defaultConfig {
         applicationId = "com.jianzhang.app"
         minSdk = 26
-        versionCode = 54
+        versionCode = 55
         versionName = if (personalTypeface) "3.0.0-personal" else "3.0.0"
     }
 
@@ -55,7 +55,7 @@ android {
         }
         debug {
             applicationIdSuffix = ".dev"
-            versionNameSuffix = "-dev33"
+            versionNameSuffix = "-dev"
         }
     }
 

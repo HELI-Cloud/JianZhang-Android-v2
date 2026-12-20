@@ -102,9 +102,9 @@ class DatabaseBootstrap @Inject constructor(
         try {
             val existingInstall = context.getDatabasePath(AppDatabase.NAME).exists() ||
                 context.getDatabasePath("jianzhang.db").exists()
+            val passphrase = keyManager.passphrase()
             settingsStore.migrateLegacyIfNeeded()
             settingsStore.initializeOnboardingState(existingInstall)
-            val passphrase = keyManager.passphrase()
             database = AppDatabase.build(context, passphrase)
             database.openHelper.writableDatabase
             val migration = LegacyImporter(database).importIfNeeded(context)

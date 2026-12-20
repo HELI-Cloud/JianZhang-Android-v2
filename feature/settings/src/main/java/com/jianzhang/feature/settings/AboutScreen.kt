@@ -81,6 +81,13 @@ fun AboutScreen(onBack: () -> Unit = {}) {
                     Text("版本 $version" + (code?.let { " · build $it" } ?: ""),color=Jz.colors.ink2)
                 }
                 GlassGroup {
+                GlassDisclosure("3.0.0 更新日志", Icons.Filled.AutoAwesome, CategoryTone.Violet) {
+                    InfoLine("全新界面", "扇形日签、月历账本、个性钱包与三套主题")
+                    InfoLine("记账", "独立账本、三张票据、截图识别、外币换算")
+                    InfoLine("规划", "分类预算、自动储蓄、退款报销和桌面组件")
+                    InfoLine("小简", "从首页左上角开始对话，自主选择是否附带账本汇总")
+                    InfoLine("旧版升级", "沿用原账本与本地设置，无需清除数据")
+                }
                 GlassDisclosure("设计原则",Icons.Filled.Brush,CategoryTone.Violet) {
                 Principle(
                     icon = { Icon(Icons.Outlined.Storage, contentDescription = null, tint = Jz.colors.accent) },

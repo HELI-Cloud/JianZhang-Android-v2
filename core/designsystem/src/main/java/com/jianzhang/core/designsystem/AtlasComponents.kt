@@ -1,5 +1,5 @@
 package com.jianzhang.core.designsystem
-import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.ui.res.painterResource
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,7 +131,7 @@ fun GlassHero(icon: ImageVector, size: androidx.compose.ui.unit.Dp = 94.dp) {
 fun LedgerBadge() {
     Box(Modifier.size(102.dp).shadow(12.dp, RoundedCornerShape(24.dp))
         .background(Brush.linearGradient(listOf(Color(0xFF50BBFF),Color(0xFF0055F5))),RoundedCornerShape(24.dp)),
-        contentAlignment=Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Article, null, Modifier.size(68.dp), tint=Color.White) }
+        contentAlignment=Alignment.Center) { androidx.compose.foundation.Image(painterResource(R.drawable.jz_pages), "简账", Modifier.fillMaxSize()) }
 }
 
 @Composable
